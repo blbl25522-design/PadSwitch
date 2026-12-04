@@ -1,0 +1,17 @@
+@echo off
+rem Builds PadSwitch.exe with the C# compiler that ships with Windows (.NET Framework 4).
+rem Nothing to install: the Windows Runtime metadata also ships with Windows 10 and 11.
+cd /d "%~dp0"
+set FW=%WINDIR%\Microsoft.NET\Framework64\v4.0.30319
+set MD=%WINDIR%\System32\WinMetadata
+if "%1"=="" (set OUT=PadSwitch.exe) else (set OUT=%1)
+"%FW%\csc.exe" /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 ^
+ /win32manifest:src\app.manifest /win32icon:src\app.ico /out:%OUT% ^
+ /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll ^
+ "/r:%MD%\Windows.Foundation.winmd" "/r:%MD%\Windows.Gaming.winmd" "/r:%MD%\Windows.Devices.winmd" "/r:%MD%\Windows.System.winmd" ^
+ "/r:%FW%\System.Runtime.dll" "/r:%FW%\System.Runtime.WindowsRuntime.dll" "/r:%FW%\System.Runtime.InteropServices.WindowsRuntime.dll" ^
+ src\Native.cs src\Calibration.cs src\Settings.cs src\Remap.cs src\RemapDialog.cs src\WgiBattery.cs src\EngineTest.cs ^
+ src\PadPicture.cs src\PadOptions.cs src\PadOptionsDialog.cs src\Startup.cs src\Engine.cs src\App.cs
+if errorlevel 1 exit /b 1
+if not exist SDL3.dll echo Note: put SDL3.dll (x64, from https://github.com/libsdl-org/SDL/releases) next to PadSwitch.exe.
+exit /b 0

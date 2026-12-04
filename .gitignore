@@ -1,0 +1,14 @@
+# Build output
+PadSwitch.exe
+PadSwitch-*.exe
+*.pdb
+
+# Runtime library (shipped in the release zip, not in the source)
+SDL3.dll
+
+# Test and log output
+*.txt
+
+# Release packaging
+release/
+*.zip

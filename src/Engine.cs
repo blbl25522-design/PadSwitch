@@ -1,0 +1,815 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+
+namespace PadSwitch
+{
+    internal enum PadMode { Original, Xbox, Ps4 }
+
+    internal struct PadState
+    {
+        public uint Buttons; // bit n = SDL_GamepadButton n
+        public short LX, LY, RX, RY, LT, RT;
+
+        public bool Same(PadState o)
+        {
+            return Buttons == o.Buttons && LX == o.LX && LY == o.LY && RX == o.RX && RY == o.RY && LT == o.LT && RT == o.RT;
+        }
+    }
+
+    internal static class Mapper
+    {
+        // Index = SDL button: south, east, west, north, back, guide, start, L3, R3, L1, R1, up, down, left, right
+        private static readonly ushort[] Xbox = {
+            0x1000, 0x2000, 0x4000, 0x8000, 0x0020, 0x0400, 0x0010, 0x0040, 0x0080, 0x0100, 0x0200, 0x0001, 0x0002, 0x0004, 0x0008 };
+        private static readonly ushort[] Ds4 = {
+            0x0020, 0x0040, 0x0010, 0x0080, 0x1000, 0, 0x2000, 0x4000, 0x8000, 0x0100, 0x0200 };
+
+        private static bool On(PadState s, int button) { return (s.Buttons & (1u << button)) != 0; }
+        private static short Flip(short v) { return v == short.MinValue ? short.MaxValue : (short)(-v); }
+        private static byte Trigger(short v) { return (byte)(Math.Max((short)0, v) >> 7); }
+        private static byte Stick(short v) { return (byte)((v + 32768) >> 8); }
+
+        public static byte[] ToXbox(PadState s)
+        {
+            ushort buttons = 0;
+            for (int i = 0; i < Xbox.Length; i++) if (On(s, i)) buttons |= Xbox[i];
+            byte[] r = new byte[12];
+            BitConverter.GetBytes(buttons).CopyTo(r, 0);
+            r[2] = Trigger(s.LT);
+            r[3] = Trigger(s.RT);
+            BitConverter.GetBytes(s.LX).CopyTo(r, 4);
+            BitConverter.GetBytes(Flip(s.LY)).CopyTo(r, 6); // XInput: up is positive
+            BitConverter.GetBytes(s.RX).CopyTo(r, 8);
+            BitConverter.GetBytes(Flip(s.RY)).CopyTo(r, 10);
+            return r;
+        }
+
+        public static byte[] ToDs4(PadState s)
+        {
+            ushort buttons = 0;
+            for (int i = 0; i < Ds4.Length; i++) if (On(s, i)) buttons |= Ds4[i];
+            byte lt = Trigger(s.LT), rt = Trigger(s.RT);
+            if (lt > 0) buttons |= 0x0400;
+            if (rt > 0) buttons |= 0x0800;
+            int x = (On(s, 14) ? 1 : 0) - (On(s, 13) ? 1 : 0);
+            int y = (On(s, 12) ? 1 : 0) - (On(s, 11) ? 1 : 0);
+            int[] hat = { 7, 0, 1, 6, 8, 2, 5, 4, 3 }; // rows: up, middle, down
+            buttons |= (ushort)hat[(y + 1) * 3 + x + 1];
+            byte[] r = new byte[10];
+            r[0] = Stick(s.LX); r[1] = Stick(s.LY); r[2] = Stick(s.RX); r[3] = Stick(s.RY);
+            BitConverter.GetBytes(buttons).CopyTo(r, 4);
+            // PS button; touchpad click, or the Share button of newer Xbox pads
+            r[6] = (byte)((On(s, 5) ? 1 : 0) | (On(s, 20) || On(s, 15) ? 2 : 0));
+            r[7] = lt;
+            r[8] = rt;
+            return r;
+        }
+
+        // SDL types: 2 = Xbox 360, 3 = Xbox One/Series, 5 = PS4
+        // A corrected stick or remapped buttons only reach games through a virtual pad,
+        // even of the same type.
+        public static bool NeedsVirtual(int type, PadMode mode, bool changed)
+        {
+            if (changed && mode != PadMode.Original) return true;
+            if (mode == PadMode.Xbox) return type != 2 && type != 3;
+            if (mode == PadMode.Ps4) return type != 5;
+            return false;
+        }
+    }
+
+    // Changes HidHide only while the user has the option on, and undoes only its own changes.
+    internal sealed class HidHide
+    {
+        private static readonly string Cli = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+            @"Nefarius Software Solutions\HidHide\x64\HidHideCLI.exe");
+        private static readonly string Journal = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"PadSwitch\hidhide-changes.txt");
+        private readonly object gate = new object();
+        private HashSet<string> applied = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private bool appAdded, cloakTurnedOn;
+
+        public const string DownloadPage = "https://github.com/nefarius/HidHide/releases/latest";
+        public static bool TestMissing; // tests: act as if HidHide were not installed
+        public static bool Installed { get { return !TestMissing && File.Exists(Cli); } }
+
+        public static string Run(string args)
+        {
+            ProcessStartInfo info = new ProcessStartInfo(Cli, args);
+            info.UseShellExecute = false;
+            info.CreateNoWindow = true;
+            info.RedirectStandardOutput = true;
+            info.RedirectStandardError = true;
+            StringBuilder text = new StringBuilder();
+            using (Process p = new Process())
+            {
+                p.StartInfo = info;
+                DataReceivedEventHandler add = delegate(object s, DataReceivedEventArgs e) { if (e.Data != null) lock (text) text.AppendLine(e.Data); };
+                p.OutputDataReceived += add;
+                p.ErrorDataReceived += add;
+                p.Start();
+                p.BeginOutputReadLine();
+                p.BeginErrorReadLine();
+                if (!p.WaitForExit(10000))
+                {
+                    p.Kill();
+                    throw new TimeoutException(L.T("HidHide لم يستجب.", "HidHide did not respond."));
+                }
+                p.WaitForExit();
+                string output;
+                lock (text) output = text.ToString();
+                if (p.ExitCode != 0) throw new InvalidOperationException("HidHide: " + output.Trim());
+                return output;
+            }
+        }
+
+        public static HashSet<string> Parse(string text, string option)
+        {
+            HashSet<string> set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (Match m in Regex.Matches(text, Regex.Escape(option) + "\\s+\"([^\"]+)\"")) set.Add(m.Groups[1].Value);
+            return set;
+        }
+
+        private void Save()
+        {
+            if (applied.Count == 0 && !appAdded && !cloakTurnedOn)
+            {
+                if (File.Exists(Journal)) File.Delete(Journal);
+                return;
+            }
+            List<string> lines = new List<string>();
+            if (appAdded) lines.Add("app=" + System.Windows.Forms.Application.ExecutablePath);
+            if (cloakTurnedOn) lines.Add("cloak");
+            foreach (string d in applied) lines.Add("dev=" + d);
+            Directory.CreateDirectory(Path.GetDirectoryName(Journal));
+            File.WriteAllLines(Journal, lines.ToArray(), Encoding.UTF8);
+        }
+
+        // Undo what an earlier run left behind (for example after a power cut).
+        public void Recover()
+        {
+            lock (gate)
+            {
+                if (!Installed || !File.Exists(Journal)) return;
+                string app = null;
+                foreach (string line in File.ReadAllLines(Journal, Encoding.UTF8))
+                {
+                    if (line.StartsWith("app=")) { appAdded = true; app = line.Substring(4); }
+                    else if (line == "cloak") cloakTurnedOn = true;
+                    else if (line.StartsWith("dev=")) applied.Add(line.Substring(4));
+                }
+                Restore(app);
+            }
+        }
+
+        public void Apply(HashSet<string> wanted)
+        {
+            lock (gate)
+            {
+                if (wanted.Count == 0) { Restore(null); return; }
+                if (!Installed) throw new InvalidOperationException(L.T("HidHide غير مثبت.", "HidHide is not installed."));
+                string state = Run("--cloak-state --inv-state --dev-list --app-list");
+                if (state.Contains("--inv-on"))
+                    throw new InvalidOperationException("أوقف خيار Inverse في HidHide أولًا.");
+                HashSet<string> hidden = Parse(state, "--dev-hide");
+                string exe = System.Windows.Forms.Application.ExecutablePath;
+                List<string> remove = applied.Where(d => !wanted.Contains(d)).ToList();
+                List<string> add = wanted.Where(d => !applied.Contains(d) && !hidden.Contains(d)).ToList();
+                bool addApp = !Parse(state, "--app-reg").Contains(exe);
+                bool cloakOff = state.Contains("--cloak-off");
+                if (remove.Count == 0 && add.Count == 0 && !addApp && !cloakOff) return;
+
+                // Record first, so a crash in the middle can still be undone.
+                appAdded |= addApp;
+                cloakTurnedOn |= cloakOff;
+                foreach (string d in add) applied.Add(d);
+                Save();
+
+                StringBuilder args = new StringBuilder();
+                if (addApp) args.Append("--app-reg \"" + exe + "\" ");
+                foreach (string d in remove) args.Append("--dev-unhide \"" + d + "\" ");
+                foreach (string d in add) args.Append("--dev-hide \"" + d + "\" ");
+                if (cloakOff) args.Append("--cloak-on");
+                Run(args.ToString());
+                foreach (string d in remove) applied.Remove(d);
+                Save();
+            }
+        }
+
+        private void Restore(string app)
+        {
+            if (applied.Count == 0 && !appAdded && !cloakTurnedOn) return;
+            HashSet<string> others = Parse(Run("--dev-list"), "--dev-hide");
+            others.ExceptWith(applied);
+            StringBuilder args = new StringBuilder();
+            foreach (string d in applied) args.Append("--dev-unhide \"" + d + "\" ");
+            if (appAdded) args.Append("--app-unreg \"" + (app ?? System.Windows.Forms.Application.ExecutablePath) + "\" ");
+            // Leave hiding on if something else has started to rely on it.
+            if (cloakTurnedOn && others.Count == 0) args.Append("--cloak-off");
+            if (args.Length > 0) Run(args.ToString());
+            applied.Clear();
+            appAdded = cloakTurnedOn = false;
+            Save();
+        }
+    }
+
+    internal sealed class PadInfo
+    {
+        public uint Id;
+        public string Name;
+        public int Type, Battery, Power, Connection;
+        public PadMode Mode;
+        public bool Converted, CanConvert, Calibrated;
+        public Remap Remap; // null when the buttons are unchanged
+        public bool DirectRumble; // an Xbox wireless pad reachable past the XInput slots
+        public PadOptions Options = new PadOptions();
+        public bool HasLight;     // PlayStation light bar or Xbox wireless button light
+        public string Note = "";
+    }
+
+    internal sealed class Engine : IDisposable
+    {
+        private sealed class Pad
+        {
+            public uint Id;
+            public IntPtr Handle;
+            public string Key, Name, CalibrationKey, Note = "";
+            public Calibration Calibration;
+            public Remap Remap;
+            public PadOptions Options = new PadOptions();
+            public bool LightSent;
+            public Measurement Measuring;
+            public int Type, Battery = -1, Power, Connection, LastRumble;
+            public ushort Vendor, Product;
+            public long PressAt = -1;   // last button press seen by SDL (Clock.Now)
+            public uint PressBits;
+            public string WgiKey;       // the WGI controller this pad was matched to
+            public string Gip;          // wireless address of an Xbox pad, for direct rumble
+            public bool CanConvert, Sent;
+            public List<string> Nodes;
+            public VirtualPad Virtual;
+            public PadState Last;
+            public long RumbleAt;
+        }
+
+        [DllImport("winmm.dll")] private static extern uint timeBeginPeriod(uint ms);
+        [DllImport("winmm.dll")] private static extern uint timeEndPeriod(uint ms);
+
+        private readonly object gate = new object();
+        private readonly Queue<Action> commands = new Queue<Action>();
+        private readonly Dictionary<uint, Pad> pads = new Dictionary<uint, Pad>();
+        private readonly Dictionary<string, PadMode> modes = new Dictionary<string, PadMode>(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> nodesInUse = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, List<string>> nodesByKey = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        private readonly HidHide hidHide = new HidHide();
+        private Dictionary<string, Calibration> calibrations = new Dictionary<string, Calibration>(StringComparer.OrdinalIgnoreCase);
+        private Dictionary<string, Remap> remaps = new Dictionary<string, Remap>(StringComparer.OrdinalIgnoreCase);
+        private Dictionary<string, PadOptions> options = new Dictionary<string, PadOptions>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<uint, PadState> live = new Dictionary<uint, PadState>(); // what each pad does right now, for the window
+        public bool UseSavedCalibration = true; // tests turn this off
+        private readonly AutoResetEvent hideSignal = new AutoResetEvent(false);
+        private readonly Thread loop, hideLoop;
+        private HashSet<string> hideWanted = new HashSet<string>();
+        private List<PadInfo> snapshot = new List<PadInfo>();
+        private volatile bool stop, hideOriginals;
+        private volatile string error = "", hideError = "";
+        private VigemBus bus;
+        private WgiBattery wgi;
+        public bool Persist; // only the window saves settings; tests leave them alone
+        public Func<string, bool> TestSource; // tests: a virtual pad that may act as a real one
+
+        // A virtual pad whose source dropped out briefly (wireless hiccup, battery swap).
+        // Keeping it a few seconds means games do not see a disconnect.
+        private sealed class Orphan { public VirtualPad Pad; public long Until; }
+        private readonly Dictionary<string, Orphan> orphans = new Dictionary<string, Orphan>(StringComparer.OrdinalIgnoreCase);
+
+        public Engine()
+        {
+            loop = new Thread(Loop);
+            loop.IsBackground = true;
+            loop.Priority = ThreadPriority.AboveNormal;
+            hideLoop = new Thread(HideLoop);
+            hideLoop.IsBackground = true;
+        }
+
+        public void Start() { hideLoop.Start(); loop.Start(); }
+        public string Error { get { return error.Length > 0 ? error : hideError; } }
+        public List<PadInfo> Snapshot { get { lock (gate) return snapshot; } }
+        private void Post(Action a) { lock (gate) commands.Enqueue(a); }
+
+        public void SetMode(uint id, PadMode mode)
+        {
+            Post(delegate { Pad p; if (pads.TryGetValue(id, out p)) { ApplyMode(p, mode); SaveSettings(); } });
+        }
+
+        public void SetAll(PadMode mode)
+        {
+            Post(delegate
+            {
+                if (mode == PadMode.Original) { modes.Clear(); nodesByKey.Clear(); DropOrphans(true); }
+                foreach (Pad p in pads.Values.OrderBy(x => x.Id).ToList()) ApplyMode(p, mode);
+                SaveSettings();
+            });
+        }
+
+        public void SetHide(bool on) { Post(delegate { hideOriginals = on; UpdateHidden(); SaveSettings(); }); }
+
+        private void SaveSettings()
+        {
+            if (!Persist) return;
+            try { SettingsStore.Save(hideOriginals, modes); }
+            catch (Exception e) { error = L.T("تعذر حفظ الإعدادات: ", "Could not save settings: ") + e.Message; }
+        }
+
+        private void DropOrphans(bool all)
+        {
+            long now = Clock.Now;
+            foreach (KeyValuePair<string, Orphan> kv in orphans.ToList())
+            {
+                if (!all && now < kv.Value.Until) continue;
+                kv.Value.Pad.Dispose();
+                orphans.Remove(kv.Key);
+            }
+        }
+
+        // The rumble button always works, so a pad can be found even with game rumble off.
+        public void Identify(uint id)
+        {
+            Post(delegate { Pad p; if (pads.TryGetValue(id, out p)) Rumble(p, 0xA000, 0xA000, 400); });
+        }
+
+        // Lets the settings window try a strength before saving it.
+        public void TryRumble(uint id, int percent)
+        {
+            Post(delegate
+            {
+                Pad p;
+                if (!pads.TryGetValue(id, out p)) return;
+                ushort v = (ushort)(0xFFFF * Math.Max(0, Math.Min(100, percent)) / 100);
+                if (v > 0) Rumble(p, v, v, 500);
+            });
+        }
+
+        public void TryLight(uint id, int percent, int color)
+        {
+            Post(delegate
+            {
+                Pad p;
+                if (!pads.TryGetValue(id, out p)) return;
+                PadOptions o = p.Options.Copy();
+                o.Color = color;
+                ApplyLight(p, percent, o);
+            });
+        }
+
+        public void SetOptions(uint id, PadOptions o)
+        {
+            Post(delegate
+            {
+                Pad p;
+                if (!pads.TryGetValue(id, out p)) return;
+                p.Options = o.Copy();
+                string key = OptionsKey(p);
+                if (p.Options.IsDefault) options.Remove(key); else options[key] = p.Options;
+                if (UseSavedCalibration)
+                {
+                    try { PadOptionsStore.Save(options); }
+                    catch (Exception e) { p.Note = L.T("تعذر حفظ الإعدادات: ", "Could not save settings: ") + e.Message; }
+                }
+                p.LastRumble = -1; // resend the current game rumble at the new strength
+                p.LightSent = false;
+            });
+        }
+
+        private static string OptionsKey(Pad p) { return p.CalibrationKey != null && p.CalibrationKey.Length > 0 ? p.CalibrationKey : p.Key; }
+
+        private bool CanLight(Pad p) { return p.Type == 4 || p.Type == 5 || p.Type == 6 || (wgi != null && wgi.HasGip(p.Gip)); }
+
+        // PlayStation pads get a dimmed blue light bar; Xbox wireless pads a dimmed button light.
+        private void ApplyLight(Pad p, int percent) { ApplyLight(p, percent, p.Options); }
+
+        private void ApplyLight(Pad p, int percent, PadOptions o)
+        {
+            if (percent < 0) return;
+            if (p.Type == 4 || p.Type == 5 || p.Type == 6)
+            {
+                int c = o.Shown(percent);
+                Sdl.SDL_SetGamepadLED(p.Handle, (byte)(c >> 16), (byte)(c >> 8), (byte)c);
+                p.LightSent = true;
+            }
+            else if (wgi != null && p.Gip != null)
+            {
+                p.LightSent = true; // one try per change; the note says if Windows refused
+                bool ok = wgi.Light(p.Gip, percent);
+                p.Note = ok ? "" : L.T("Windows رفض تغيير سطوع زر Xbox (", "Windows refused to change the Xbox button light (") + wgi.LightError + ")";
+            }
+        }
+
+        public void Calibrate(uint id)
+        {
+            Post(delegate
+            {
+                Pad p;
+                if (!pads.TryGetValue(id, out p) || !p.CanConvert) return;
+                p.Note = L.T("جارٍ القياس، لا تلمس العصوين", "Measuring, do not touch the sticks");
+                p.Measuring = new Measurement();
+            });
+        }
+
+        // r == null or an unchanged layout restores the pad's own buttons.
+        public void SetRemap(uint id, Remap r)
+        {
+            Post(delegate
+            {
+                Pad p;
+                if (!pads.TryGetValue(id, out p) || !p.CanConvert) return;
+                p.Remap = r == null || r.IsIdentity ? null : r.Copy();
+                p.Sent = false;
+                if (p.Remap == null) remaps.Remove(p.CalibrationKey);
+                else remaps[p.CalibrationKey] = p.Remap;
+                if (UseSavedCalibration)
+                {
+                    try { RemapStore.Save(remaps); }
+                    catch (Exception e) { p.Note = L.T("تعذر حفظ تعيين الأزرار: ", "Could not save the button layout: ") + e.Message; }
+                }
+                PadMode mode;
+                if (modes.TryGetValue(p.Key, out mode)) ApplyMode(p, mode);
+            });
+        }
+
+        // Inputs the pad holds right now: bits 0..20 buttons, 21 and 22 the triggers.
+        public uint LiveInputs(uint id)
+        {
+            PadState s = LiveState(id);
+            return s.Buttons | (s.LT > 9830 ? 1u << Remap.LT : 0) | (s.RT > 9830 ? 1u << Remap.RT : 0);
+        }
+
+        // The pad as the player holds it (sticks corrected), before any remapping.
+        public PadState LiveState(uint id)
+        {
+            PadState s;
+            lock (gate) return live.TryGetValue(id, out s) ? s : new PadState();
+        }
+
+        public void ClearCalibration(uint id)
+        {
+            Post(delegate { Pad p; if (pads.TryGetValue(id, out p)) { p.Measuring = null; SetCalibration(p, null); } });
+        }
+
+        private void SetCalibration(Pad p, Calibration c)
+        {
+            p.Calibration = c;
+            p.Note = "";
+            p.Sent = false;
+            if (c == null) calibrations.Remove(p.CalibrationKey);
+            else calibrations[p.CalibrationKey] = c;
+            if (UseSavedCalibration)
+            {
+                try { CalibrationStore.Save(calibrations); }
+                catch (Exception e) { p.Note = L.T("تعذر حفظ المعايرة: ", "Could not save the calibration: ") + e.Message; }
+            }
+            PadMode mode;
+            if (modes.TryGetValue(p.Key, out mode)) ApplyMode(p, mode);
+        }
+
+        private void Measure(Pad p, long now)
+        {
+            if (p.Measuring == null) return;
+            if (p.Measuring.EndsAt < 0) p.Measuring.EndsAt = now + 1500;
+            p.Measuring.Add(Sdl.Read(p.Handle));
+            if (now < p.Measuring.EndsAt) return;
+            string problem;
+            Calibration c = p.Measuring.Finish(out problem);
+            p.Measuring = null;
+            if (c != null) SetCalibration(p, c);
+            else p.Note = problem; // keep any earlier calibration
+        }
+
+        private void ApplyMode(Pad p, PadMode mode)
+        {
+            bool need = p.CanConvert && Mapper.NeedsVirtual(p.Type, mode, p.Calibration != null || p.Remap != null);
+            if (mode != PadMode.Original && !p.CanConvert) return;
+            if (p.Virtual != null && (!need || p.Virtual.Mode != mode)) Release(p);
+            modes[p.Key] = mode;
+            nodesByKey.Remove(p.Key);
+            if (need && p.Virtual == null)
+            {
+                try
+                {
+                    if (bus == null) bus = new VigemBus();
+                    p.Virtual = bus.Plug(mode);
+                    p.Sent = false;
+                    error = "";
+                }
+                catch (Exception e)
+                {
+                    modes[p.Key] = PadMode.Original;
+                    error = e.Message;
+                }
+            }
+            if (p.Virtual != null) nodesByKey[p.Key] = p.Nodes;
+            UpdateHidden();
+        }
+
+        private static void Release(Pad p)
+        {
+            if (p.Virtual == null) return;
+            p.Virtual.Dispose();
+            p.Virtual = null;
+            p.LastRumble = 0;
+        }
+
+        private void UpdateHidden()
+        {
+            nodesInUse.Clear();
+            if (hideOriginals) foreach (List<string> nodes in nodesByKey.Values) nodesInUse.UnionWith(nodes);
+            lock (gate) hideWanted = new HashSet<string>(nodesInUse, StringComparer.OrdinalIgnoreCase);
+            hideSignal.Set();
+        }
+
+        // HidHide's tool takes a moment to run, so it must not delay the input loop.
+        private void HideLoop()
+        {
+            Guard(hidHide.Recover);
+            while (!stop)
+            {
+                hideSignal.WaitOne();
+                if (stop) break;
+                HashSet<string> wanted;
+                lock (gate) wanted = hideWanted;
+                Guard(delegate { hidHide.Apply(wanted); });
+            }
+            Guard(delegate { hidHide.Apply(new HashSet<string>()); });
+        }
+
+        private void Guard(Action a)
+        {
+            try { a(); hideError = ""; }
+            catch (Exception e) { hideError = e.Message; }
+        }
+
+        private void Loop()
+        {
+            bool started = false;
+            timeBeginPeriod(1);
+            try
+            {
+                if (UseSavedCalibration) { calibrations = CalibrationStore.Load(); remaps = RemapStore.Load(); options = PadOptionsStore.Load(); }
+                if (Persist) foreach (KeyValuePair<string, PadMode> kv in SettingsStore.LoadModes()) modes[kv.Key] = kv.Value;
+                Sdl.Start();
+                started = true;
+                wgi = new WgiBattery();
+                Stopwatch clock = Stopwatch.StartNew();
+                long nextScan = 0, nextPress = 0;
+                while (!stop)
+                {
+                    Sdl.SDL_UpdateGamepads();
+                    while (true)
+                    {
+                        Action a = null;
+                        lock (gate) if (commands.Count > 0) a = commands.Dequeue();
+                        if (a == null) break;
+                        a();
+                        nextScan = 0;
+                    }
+                    long now = clock.ElapsedMilliseconds;
+                    if (now >= nextScan)
+                    {
+                        Scan();
+                        Sdl.SDL_FlushEvents(0, 0xFFFF);
+                        nextScan = now + 500;
+                    }
+                    bool sample = now >= nextPress;
+                    if (sample) nextPress = now + 10;
+                    foreach (Pad p in pads.Values)
+                    {
+                        Measure(p, now);
+                        Forward(p, now);
+                        if (sample) NotePress(p);
+                    }
+                    Thread.Sleep(1);
+                }
+            }
+            catch (Exception e) { error = e.Message; }
+            finally
+            {
+                DropOrphans(true);
+                if (wgi != null) wgi.Dispose();
+                foreach (Pad p in pads.Values)
+                {
+                    Release(p);
+                    if (p.Handle != IntPtr.Zero) Sdl.SDL_CloseGamepad(p.Handle);
+                }
+                pads.Clear();
+                lock (gate) snapshot = new List<PadInfo>();
+                if (bus != null) bus.Dispose();
+                if (started) Sdl.SDL_Quit();
+                timeEndPeriod(1);
+            }
+        }
+
+        private void Forward(Pad p, long now)
+        {
+            if (p.Virtual == null) return;
+            PadState s = Sdl.Read(p.Handle);
+            if (p.Calibration != null) s = p.Calibration.Apply(s);
+            if (p.Remap != null) s = p.Remap.Apply(s);
+            if (!p.Sent || !s.Same(p.Last))
+            {
+                int result = p.Virtual.Submit(s);
+                if (result == 0) { p.Last = s; p.Sent = true; }
+                else error = L.T("تعذر إرسال الأزرار إلى اليد الافتراضية (رمز ", "Could not send input to the virtual pad (code ") + result + ").";
+            }
+            // SDL stops a rumble after its duration, so renew it while a game keeps it on.
+            int r = p.Virtual.Rumble;
+            if (r != p.LastRumble || (r != 0 && now - p.RumbleAt > 1000))
+            {
+                ushort low = p.Options.Scale((ushort)((r >> 8) * 257)), high = p.Options.Scale((ushort)((r & 255) * 257));
+                if (r == 0 || low > 0 || high > 0 || p.LastRumble > 0) Rumble(p, low, high, r == 0 || (low == 0 && high == 0) ? 0u : 2000u);
+                p.LastRumble = r;
+                p.RumbleAt = now;
+            }
+        }
+
+        // SDL reaches an Xbox pad's motors only through its XInput slot, so pads past
+        // the fourth need the direct GIP route. Both are sent; they set the same levels.
+        private void Rumble(Pad p, ushort low, ushort high, uint ms)
+        {
+            Sdl.SDL_RumbleGamepad(p.Handle, low, high, ms);
+            if (wgi != null && p.Gip != null) wgi.Rumble(p.Gip, low >> 8, high >> 8, (int)ms);
+        }
+
+        // The pad's wireless address: last part of its USB node, e.g. ...\01&00&0000014E3688ED7E
+        public static string GipAddress(List<string> chain)
+        {
+            if (chain == null) return null;
+            foreach (string node in chain)
+            {
+                if (!node.StartsWith(@"USB\", StringComparison.OrdinalIgnoreCase) || node.IndexOf("&IG_", StringComparison.OrdinalIgnoreCase) < 0) continue;
+                string tail = node.Substring(node.LastIndexOf('\\') + 1);
+                string address = tail.Substring(tail.LastIndexOf('&') + 1);
+                if (address.Length >= 12) return address;
+            }
+            return null;
+        }
+
+        // Button presses are what link a pad to its WGI battery reading.
+        private void NotePress(Pad p)
+        {
+            PadState s = Sdl.Read(p.Handle);
+            uint bits = s.Buttons;
+            PadState shown = p.Calibration != null ? p.Calibration.Apply(s) : s;
+            lock (gate) live[p.Id] = shown;
+            if (bits == p.PressBits) return;
+            if (bits != 0) p.PressAt = Clock.Now;
+            p.PressBits = bits;
+        }
+
+        private static int Model(ushort vendor, ushort product) { return (vendor << 16) | product; }
+
+        // SDL gets an Xbox pad's battery only through one of the four XInput slots.
+        // WGI has it for every pad but names pads differently, so match them:
+        // a press seen on one pad in each list at the same moment, the last
+        // unmatched pad of a model, or a level that every unmatched pad shares.
+        private void MatchBattery(long now)
+        {
+            List<WgiPad> all = wgi == null ? new List<WgiPad>() : wgi.Snapshot;
+            List<WgiPad> w = all.Where(x => x.Percent >= 0).ToList();
+            HashSet<string> present = new HashSet<string>(w.Select(x => x.Key));
+            HashSet<string> taken = new HashSet<string>();
+            foreach (Pad p in pads.Values)
+                if (p.WgiKey != null && (!present.Contains(p.WgiKey) || !taken.Add(p.WgiKey))) p.WgiKey = null;
+
+            foreach (Pad p in pads.Values)
+            {
+                if (p.WgiKey != null || p.PressAt < 0 || now - p.PressAt > 3000) continue;
+                Pad me = p;
+                bool alone = !pads.Values.Any(q => q != me && q.PressAt >= 0 && Math.Abs(q.PressAt - me.PressAt) <= 120);
+                List<WgiPad> hits = w.Where(x => !taken.Contains(x.Key) && Model(x.Vendor, x.Product) == Model(me.Vendor, me.Product)
+                    && x.PressAt >= 0 && Math.Abs(x.PressAt - me.PressAt) <= 120).ToList();
+                if (alone && hits.Count == 1) { p.WgiKey = hits[0].Key; taken.Add(p.WgiKey); }
+            }
+
+            Dictionary<Pad, WgiPad> shared = new Dictionary<Pad, WgiPad>();
+            foreach (IGrouping<int, Pad> g in pads.Values.GroupBy(p => Model(p.Vendor, p.Product)))
+            {
+                List<Pad> open = g.Where(p => p.WgiKey == null).ToList();
+                List<WgiPad> free = w.Where(x => !taken.Contains(x.Key) && Model(x.Vendor, x.Product) == g.Key).ToList();
+                if (open.Count == 0 || free.Count == 0) continue;
+                if (open.Count == 1 && free.Count == 1) { open[0].WgiKey = free[0].Key; taken.Add(free[0].Key); continue; }
+                if (free.Count >= open.Count && free.All(x => x.Percent == free[0].Percent && x.Power == free[0].Power))
+                    foreach (Pad p in open) shared[p] = free[0];
+            }
+
+            Dictionary<string, WgiPad> byKey = w.ToDictionary(x => x.Key);
+            foreach (Pad p in pads.Values)
+            {
+                p.Power = Sdl.SDL_GetGamepadPowerInfo(p.Handle, out p.Battery);
+                if (p.Battery >= 0) continue; // SDL's own reading wins
+                WgiPad source;
+                if (p.WgiKey == null || !byKey.TryGetValue(p.WgiKey, out source)) shared.TryGetValue(p, out source);
+                if (source == null) continue;
+                p.Battery = source.Percent;
+                p.Power = source.Power;
+            }
+        }
+
+        private void Scan()
+        {
+            HashSet<uint> present = new HashSet<uint>(Sdl.Gamepads());
+            foreach (Pad p in pads.Values.Where(x => !present.Contains(x.Id) || !Sdl.SDL_GamepadConnected(x.Handle)).ToList())
+            {
+                if (p.Virtual != null)
+                {
+                    Orphan old;
+                    if (orphans.TryGetValue(p.Key, out old)) old.Pad.Dispose();
+                    p.Virtual.Submit(new PadState()); // let go of every button
+                    orphans[p.Key] = new Orphan { Pad = p.Virtual, Until = Clock.Now + 5000 };
+                    p.Virtual = null;
+                }
+                Sdl.SDL_CloseGamepad(p.Handle);
+                pads.Remove(p.Id);
+                lock (gate) live.Remove(p.Id);
+            }
+            DropOrphans(false);
+            foreach (uint id in present)
+            {
+                if (pads.ContainsKey(id)) continue;
+                string path = Sdl.PathOf(id);
+                bool isVirtual;
+                List<string> chain = DeviceTree.Chain(DeviceTree.InstanceId(path), out isVirtual);
+                if (isVirtual && (TestSource == null || !TestSource(path))) continue; // never feed a virtual pad back into itself
+                IntPtr handle = Sdl.SDL_OpenGamepad(id);
+                if (handle == IntPtr.Zero) continue;
+                Pad p = new Pad();
+                p.Id = id;
+                p.Handle = handle;
+                p.Key = chain != null ? chain[0] : "sdl-" + id;
+                p.Name = Sdl.NameOf(id);
+                p.Type = Sdl.SDL_GetRealGamepadTypeForID(id);
+                p.Vendor = Sdl.SDL_GetGamepadVendorForID(id);
+                p.Product = Sdl.SDL_GetGamepadProductForID(id);
+                p.CanConvert = chain != null; // unknown origin could be a virtual pad
+                p.Nodes = DeviceTree.NodesToHide(chain);
+                p.Gip = GipAddress(chain);
+                // The parent node carries the pad's own address, so pads are not mixed up.
+                p.CalibrationKey = string.Join("|", p.Nodes.ToArray());
+                if (p.CanConvert)
+                {
+                    calibrations.TryGetValue(p.CalibrationKey, out p.Calibration);
+                    remaps.TryGetValue(p.CalibrationKey, out p.Remap);
+                }
+                PadOptions saved0;
+                if (options.TryGetValue(OptionsKey(p), out saved0)) p.Options = saved0.Copy();
+                pads[id] = p;
+                PadMode saved;
+                Orphan back;
+                if (orphans.TryGetValue(p.Key, out back))
+                {
+                    orphans.Remove(p.Key);
+                    if (modes.TryGetValue(p.Key, out saved) && back.Pad.Mode == saved) p.Virtual = back.Pad; // same virtual pad again
+                    else back.Pad.Dispose();
+                }
+                if (modes.TryGetValue(p.Key, out saved) && saved != PadMode.Original) ApplyMode(p, saved);
+            }
+            MatchBattery(Clock.Now);
+            List<PadInfo> list = new List<PadInfo>();
+            foreach (Pad p in pads.Values.OrderBy(x => x.Id))
+            {
+                p.Connection = Sdl.SDL_GetGamepadConnectionState(p.Handle);
+                PadInfo info = new PadInfo();
+                info.Id = p.Id; info.Name = p.Name; info.Type = p.Type;
+                info.Battery = p.Battery; info.Power = p.Power; info.Connection = p.Connection;
+                PadMode mode;
+                info.Mode = modes.TryGetValue(p.Key, out mode) ? mode : PadMode.Original;
+                info.Converted = p.Virtual != null;
+                info.CanConvert = p.CanConvert;
+                info.Calibrated = p.Calibration != null;
+                info.Remap = p.Remap == null ? null : p.Remap.Copy();
+                info.DirectRumble = wgi != null && wgi.HasGip(p.Gip);
+                info.Options = p.Options.Copy();
+                info.HasLight = CanLight(p);
+                // The light is set once the pad is known (Xbox pads need their GIP link first).
+                if (!p.LightSent && p.Options.Light >= 0 && info.HasLight) ApplyLight(p, p.Options.Light);
+                info.Note = p.Note;
+                list.Add(info);
+            }
+            lock (gate) snapshot = list;
+        }
+
+        public void Dispose()
+        {
+            stop = true;
+            hideSignal.Set();
+            if (loop.IsAlive) loop.Join(5000);
+            if (hideLoop.IsAlive) hideLoop.Join(25000);
+        }
+    }
+}
