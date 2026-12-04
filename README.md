@@ -13,7 +13,7 @@ and get past the <b>4-pad XInput limit</b>, in one simple window.
 </p>
 
 <p align="center">
-<a href="https://github.com/blbl25522-design/PadSwitch/releases/latest"><img src="https://img.shields.io/badge/%E2%AC%87%20Download-PadSwitch%20for%20Windows-2ea44f?style=for-the-badge" alt="Download PadSwitch"></a>
+<a href="https://github.com/blbl25522-design/PadSwitch/releases/latest"><img src="docs/download.png" width="320" alt="Download PadSwitch"></a>
 </p>
 
 <p align="center"><img src="docs/main-en-light.png" alt="PadSwitch main window"></p>
