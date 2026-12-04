@@ -3,13 +3,24 @@
 <h1 align="center">PadSwitch</h1>
 
 <p align="center">
-Turn any controller into an <b>Xbox</b> or <b>PS4</b> controller, see every pad's <b>battery</b>, and get past the <b>4-pad XInput limit</b>, in one simple window.<br>
-حوّل أي يد تحكم إلى يد <b>Xbox</b> أو <b>PS4</b>، وشاهد <b>بطارية</b> كل يد، وتجاوز حدّ <b>4 أيادٍ في XInput</b>، من نافذة واحدة بسيطة.
+Turn any controller into an <b>Xbox</b> or <b>PS4</b> controller, see every pad's <b>battery</b>,<br>
+and get past the <b>4-pad XInput limit</b>, in one simple window.
+</p>
+
+<p align="center" dir="rtl">
+حوّل أي يد تحكم إلى يد <b>Xbox</b> أو <b>PS4</b>، وشاهد <b>بطارية</b> كل يد،<br>
+وتجاوز حدّ <b>4 أيادٍ في XInput</b>، من نافذة واحدة بسيطة.
+</p>
+
+<p align="center">
+<a href="https://github.com/blbl25522-design/PadSwitch/releases/latest"><img src="https://img.shields.io/badge/%E2%AC%87%20Download-PadSwitch%20for%20Windows-2ea44f?style=for-the-badge" alt="Download PadSwitch"></a>
 </p>
 
 <p align="center"><img src="docs/main-en-light.png" alt="PadSwitch main window"></p>
 
 ---
+
+<div dir="rtl">
 
 ## العربية
 
@@ -44,6 +55,8 @@ Turn any controller into an <b>Xbox</b> or <b>PS4</b> controller, see every pad'
 - **حد XInput:** ألعاب XInput ترى 4 أيادي Xbox فقط. حوّل الباقي إلى PS4 إذا كانت اللعبة تدعم أيادي سوني.
 - **أيادي سوني 5:** تُحوَّل إلى Xbox أو PS4، لأن ViGEmBus لا يدعم يد سوني 5 افتراضية.
 - **حفظ الإعدادات:** تُحفظ في `%LOCALAPPDATA%\PadSwitch`.
+
+</div>
 
 ---
 
