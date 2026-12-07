@@ -82,14 +82,17 @@ namespace PadSwitch
 
     internal static class CalibrationStore
     {
-        private static readonly string File_ = Path.Combine(
+        public static string File_ = Path.Combine( // tests point it elsewhere
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"PadSwitch\calibration.txt");
 
         public static Dictionary<string, Calibration> Load()
         {
             Dictionary<string, Calibration> all = new Dictionary<string, Calibration>(StringComparer.OrdinalIgnoreCase);
-            if (!File.Exists(File_)) return all;
-            foreach (string line in File.ReadAllLines(File_, Encoding.UTF8))
+            string[] lines;
+            // A damaged or locked file means "no calibration", never a stopped app.
+            try { if (!File.Exists(File_)) return all; lines = File.ReadAllLines(File_, Encoding.UTF8); }
+            catch (Exception) { return all; }
+            foreach (string line in lines)
             {
                 string[] parts = line.Split('\t');
                 if (parts.Length != 5) continue;

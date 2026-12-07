@@ -45,7 +45,7 @@ and get past the <b>4-pad XInput limit</b>, in one simple window.
 بعد تثبيت ViGEmBus وHidHide، أعد تشغيل الكمبيوتر.
 
 ### التثبيت والاستخدام
-1. حمّل آخر نسخة من صفحة [Releases](../../releases/latest)، وهي ملف `PadSwitch-v1.0.zip`.
+1. حمّل آخر نسخة من صفحة [Releases](../../releases/latest)، وهي ملف `PadSwitch-v1.1.zip`.
 2. فك الضغط في أي مجلد.
 3. شغّل `PadSwitch.exe`، ثم اختر **Xbox** أو **PS4** لكل يد.
 4. فعّل **إخفاء الأيدي الأصلية** حتى لا تتكرر اليد في الألعاب.
@@ -55,6 +55,14 @@ and get past the <b>4-pad XInput limit</b>, in one simple window.
 - **حد XInput:** ألعاب XInput ترى 4 أيادي Xbox فقط. حوّل الباقي إلى PS4 إذا كانت اللعبة تدعم أيادي سوني.
 - **أيادي سوني 5:** تُحوَّل إلى Xbox أو PS4، لأن ViGEmBus لا يدعم يد سوني 5 افتراضية.
 - **حفظ الإعدادات:** تُحفظ في `%LOCALAPPDATA%\PadSwitch`.
+
+### إذا بقيت يدك مخفية عن الألعاب
+البرنامج يُظهر الأيادي وحده عند إغلاقه، وحتى إذا علِق أو أُغلق إجباريًا. وإذا انطفأ الجهاز وهو يعمل، يُظهرها ويندوز عند تسجيل الدخول التالي، حتى لو حذفت PadSwitch. وإذا بقيت مخفية رغم ذلك:
+1. افتح PadSwitch ثم أغلقه، أو
+2. افتح **HidHide Configuration Client** وأزل علامة ✓ عن اليد في تبويب **Devices**.
+
+### مشكلة أو اقتراح؟
+افتح [Issue جديدًا](../../issues/new/choose) واختر «مشكلة» أو «اقتراح ميزة».
 
 </div>
 
@@ -83,7 +91,7 @@ and get past the <b>4-pad XInput limit</b>, in one simple window.
 Restart the PC after installing ViGEmBus and HidHide.
 
 ### Install and use
-1. Download the latest `PadSwitch-v1.0.zip` from [Releases](../../releases/latest).
+1. Download the latest `PadSwitch-v1.1.zip` from [Releases](../../releases/latest).
 2. Unzip it anywhere.
 3. Run `PadSwitch.exe` and pick **Xbox** or **PS4** for each pad.
 4. Turn on **Hide converted original pads** so pads are not doubled in games.
@@ -94,6 +102,14 @@ Restart the PC after installing ViGEmBus and HidHide.
 - **PS5 pads:** they convert to Xbox or PS4, because ViGEmBus has no virtual PS5 pad.
 - **Settings:** saved in `%LOCALAPPDATA%\PadSwitch`.
 
+### If a pad stays hidden from games
+PadSwitch shows the pads again when it closes, even after a freeze or a forced close. If the PC shuts down while it runs, Windows shows them again at the next sign-in, even if PadSwitch was deleted. If a pad is still hidden:
+1. Open PadSwitch and close it, or
+2. Open **HidHide Configuration Client** and untick the pad in the **Devices** tab.
+
+### Problem or idea?
+Open a [new issue](../../issues/new/choose) and pick "Bug report" or "Feature request".
+
 ### Build from source
 No SDK needed. The C# compiler and the Windows Runtime metadata ship with Windows 10/11.
 ```
@@ -101,7 +117,7 @@ build.cmd
 ```
 Then put an x64 `SDL3.dll` next to `PadSwitch.exe` (from [SDL releases](https://github.com/libsdl-org/SDL/releases)).
 
-Self-tests: `PadSwitch.exe --unittest out.txt` (logic only), `--selftest out.txt` and `--engine-test out.txt` (need ViGEmBus; close PadSwitch first).
+Self-tests: `PadSwitch.exe --unittest out.txt` (logic only), `--selftest`, `--engine-test`, `--window-test` and `--crash-test` with an output file (need ViGEmBus, `--crash-test` also HidHide; close PadSwitch first).
 
 ---
 

@@ -152,6 +152,29 @@ namespace PadSwitch
                     Check("Converted pad goes after the grace period", Until(delegate { return Connected() == before; }, 7000), "");
                 }
                 engine.SetMode(id, PadMode.Original);
+                Until(delegate { PadInfo p = engine.Snapshot.FirstOrDefault(x => x.Id == id); return p == null || !p.Converted; }, 3000);
+
+                // ViGEmBus not running: the chosen type stays, and applies once it is back
+                if (source == null) { source = bus.Plug(PadMode.Ps4, TestProduct); source.Submit(new PadState()); }
+                PadInfo again = null;
+                Until(delegate { again = engine.Snapshot.FirstOrDefault(p => p.CanConvert && p.Type == 5); return again != null; }, 8000);
+                if (again != null)
+                {
+                    // The re-plugged stand-in gets its old id back, so its saved Xbox choice applies: undo that first.
+                    engine.SetRemap(again.Id, null);
+                    engine.SetMode(again.Id, PadMode.Original);
+                    Until(delegate { PadInfo p = engine.Snapshot.FirstOrDefault(x => x.Id == again.Id); return p != null && !p.Converted; }, 3000);
+                    VigemBus.TestMissing = true;
+                    engine.SetMode(again.Id, PadMode.Xbox);
+                    PadInfo waiting = null;
+                    bool kept = Until(delegate { waiting = engine.Snapshot.FirstOrDefault(x => x.Id == again.Id);
+                        return waiting != null && waiting.Mode == PadMode.Xbox && !waiting.Converted && waiting.Note.Contains("ViGEmBus"); }, 3000);
+                    Check("Without ViGEmBus the Xbox choice is kept and explained", kept, waiting == null ? "" : waiting.Mode + " | converted " + waiting.Converted + " | " + waiting.Note + " | " + engine.Error);
+                    VigemBus.TestMissing = false;
+                    bool applied = Until(delegate { PadInfo p = engine.Snapshot.FirstOrDefault(x => x.Id == again.Id); return p != null && p.Converted && p.Note.Length == 0; }, 9000);
+                    Check("Once ViGEmBus is back the Xbox choice applies by itself", applied, "");
+                    engine.SetMode(again.Id, PadMode.Original);
+                }
             }
             catch (Exception e) { Check("Unexpected error", false, e.ToString()); }
             finally
@@ -293,6 +316,86 @@ namespace PadSwitch
                 yield return child;
                 foreach (Control d in All(child)) yield return d;
             }
+        }
+
+        // ---- Hidden pads come back after a forced close -------------------------------
+        private const string CliPath = @"C:\Program Files\Nefarius Software Solutions\HidHide\x64\HidHideCLI.exe";
+
+        private static string Cli(string args)
+        {
+            System.Diagnostics.ProcessStartInfo i = new System.Diagnostics.ProcessStartInfo(CliPath, args);
+            i.UseShellExecute = false; i.CreateNoWindow = true; i.RedirectStandardOutput = true;
+            using (System.Diagnostics.Process p = System.Diagnostics.Process.Start(i)) { string o = p.StandardOutput.ReadToEnd(); p.WaitForExit(); return o; }
+        }
+
+        // Child: behaves like the real app (safety net on), hides a stand-in pad, then waits to be killed.
+        public static int CrashChild(string ready)
+        {
+            VigemBus bus = new VigemBus();
+            VirtualPad source = bus.Plug(PadMode.Ps4, TestProduct);
+            source.Submit(new PadState());
+            HidHide.Guard = true;
+            Engine engine = new Engine();
+            engine.UseSavedCalibration = false;
+            engine.TestSource = path => path.IndexOf("PID_09CC", StringComparison.OrdinalIgnoreCase) >= 0;
+            engine.Start();
+            PadInfo pad = null;
+            Until(delegate { pad = engine.Snapshot.FirstOrDefault(p => p.CanConvert && p.Type == 5); return pad != null; }, 8000);
+            if (pad == null) { File.WriteAllText(ready, "no pad"); return 1; }
+            engine.SetHide(true);
+            engine.SetMode(pad.Id, PadMode.Xbox);
+            bool hidden = Until(delegate { return File.Exists(HidHide.JournalPath) && File.ReadAllText(HidHide.JournalPath).Contains("dev="); }, 10000);
+            File.WriteAllText(ready, hidden ? "ready" : "not hidden: " + engine.Error);
+            Thread.Sleep(Timeout.Infinite);
+            return 0;
+        }
+
+        public static int Crash(string output)
+        {
+            if (!HidHide.Installed) { Log.AppendLine("SKIP  HidHide is not installed"); return Finish(output); }
+            if (System.Diagnostics.Process.GetProcessesByName("PadSwitch").Any(x => x.Id != System.Diagnostics.Process.GetCurrentProcess().Id)) { Log.AppendLine("SKIP  close PadSwitch first"); return Finish(output); }
+            string exe = Application.ExecutablePath;
+            string before = Cli("--cloak-state --dev-list --app-list");
+            for (int round = 0; round < 2; round++)
+            {
+                bool viaScript = round == 0;
+                string ready = Path.Combine(Path.GetTempPath(), "padswitch-crash-ready.txt");
+                if (File.Exists(ready)) File.Delete(ready);
+                System.Diagnostics.Process child = System.Diagnostics.Process.Start(exe, "--crash-child \"" + ready + "\"");
+                bool ok = Until(delegate { return File.Exists(ready) && new FileInfo(ready).Length > 0; }, 25000);
+                string state = ok ? File.ReadAllText(ready) : "timeout";
+                Check((viaScript ? "Script" : "Watchdog") + " round: child hid the pad", state == "ready", state);
+                if (state != "ready") { try { child.Kill(); } catch (Exception) { } continue; }
+                // The journal is written before HidHide is asked, so wait for the hiding itself.
+                string during = "";
+                Until(delegate { during = Cli("--dev-list"); return during.Contains("--dev-hide"); }, 10000);
+                string scriptPath = Path.Combine(Path.GetDirectoryName(HidHide.JournalPath), "restore-hidden-pads.cmd");
+                object runOnce = null;
+                using (Microsoft.Win32.RegistryKey k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\RunOnce"))
+                    if (k != null) runOnce = k.GetValue("PadSwitchRestore");
+                Check((viaScript ? "Script" : "Watchdog") + " round: sign-in restore is armed while hidden", HidHide.SafetyNetPresent && during.Contains("--dev-hide"),
+                    "script " + File.Exists(scriptPath) + ", runonce " + (runOnce != null) + ", hidden " + during.Contains("--dev-hide"));
+                if (viaScript)
+                {
+                    // Power cut: no watchdog survives either; Windows runs the script at the next sign-in.
+                    foreach (System.Diagnostics.Process w in System.Diagnostics.Process.GetProcessesByName(System.Diagnostics.Process.GetCurrentProcess().ProcessName))
+                        if (w.Id != child.Id && w.Id != System.Diagnostics.Process.GetCurrentProcess().Id) try { w.Kill(); w.WaitForExit(3000); } catch (Exception) { }
+                }
+                child.Kill(); // forced close
+                child.WaitForExit(5000);
+                if (viaScript)
+                {
+                    string script = Path.Combine(Path.GetDirectoryName(HidHide.JournalPath), "restore-hidden-pads.cmd");
+                    System.Diagnostics.ProcessStartInfo s = new System.Diagnostics.ProcessStartInfo("cmd.exe", "/c \"\"" + script + "\"\"");
+                    s.UseShellExecute = false; s.CreateNoWindow = true;
+                    using (System.Diagnostics.Process p = System.Diagnostics.Process.Start(s)) p.WaitForExit(20000);
+                }
+                bool restored = Until(delegate { return !File.Exists(HidHide.JournalPath) && Cli("--cloak-state --dev-list --app-list") == before; }, 20000);
+                Check((viaScript ? "Sign-in script" : "Watchdog") + " shows the hidden pad again after a forced close", restored, Cli("--cloak-state --dev-list").Replace("\r\n", " "));
+                if (!viaScript) Check("Nothing is left to run at the next sign-in", !HidHide.SafetyNetPresent, "");
+                if (!restored) { new HidHide().Recover(); break; }
+            }
+            return Finish(output);
         }
 
         private static int Finish(string output)

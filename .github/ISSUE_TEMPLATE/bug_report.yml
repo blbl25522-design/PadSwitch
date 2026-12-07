@@ -1,0 +1,58 @@
+name: مشكلة / Bug report
+description: أبلغ عن مشكلة في PadSwitch / Report a problem with PadSwitch
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        شكرًا لك. كلما كانت التفاصيل أوضح، كان الإصلاح أسرع.
+        Thanks! Clear details make the fix faster.
+  - type: textarea
+    id: what
+    attributes:
+      label: ماذا حدث؟ / What happened?
+      description: صف المشكلة، وما الذي توقعت حدوثه. / Describe the problem and what you expected.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: خطوات تكرار المشكلة / Steps to reproduce
+      placeholder: |
+        1. وصّلت يد ... / Connected a ... pad
+        2. اخترت PS4 / Picked PS4
+        3. ...
+    validations:
+      required: true
+  - type: input
+    id: pads
+    attributes:
+      label: الأيادي المستخدمة / Controllers
+      placeholder: "مثال: 3 أيادي Xbox Series لاسلكية + DualSense سلكية / e.g. 3 wireless Xbox Series + wired DualSense"
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: نسخة PadSwitch / PadSwitch version
+      placeholder: v1.1
+  - type: input
+    id: windows
+    attributes:
+      label: نسخة ويندوز / Windows version
+      placeholder: Windows 11 24H2
+  - type: checkboxes
+    id: drivers
+    attributes:
+      label: التعريفات المثبتة / Installed drivers
+      options:
+        - label: ViGEmBus
+        - label: HidHide
+  - type: textarea
+    id: log
+    attributes:
+      label: ملف الأخطاء (إن وجد) / Error log (if any)
+      description: |
+        الصق محتوى الملف %LOCALAPPDATA%\PadSwitch\error.log إن كان موجودًا، أو صورة للرسالة.
+        Paste %LOCALAPPDATA%\PadSwitch\error.log if it exists, or a screenshot of the message.
+      render: text

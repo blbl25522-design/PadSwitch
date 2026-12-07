@@ -1,0 +1,11 @@
+name: اقتراح ميزة / Feature request
+description: اقترح فكرة لتحسين PadSwitch / Suggest an idea for PadSwitch
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: الفكرة / Idea
+      description: ما الذي تريد إضافته، ولماذا؟ / What would you like added, and why?
+    validations:
+      required: true

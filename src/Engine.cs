@@ -137,11 +137,18 @@ namespace PadSwitch
             return set;
         }
 
+        public static string JournalPath { get { return Journal; } }
+        private static readonly string Script = Path.Combine(Path.GetDirectoryName(Journal), "restore-hidden-pads.cmd");
+        private const string RunOnceKey = @"Software\Microsoft\Windows\CurrentVersion\RunOnce", RunOnceName = "PadSwitchRestore";
+        public static bool Guard; // the window turns this on: watchdog and sign-in restore; tests leave it off
+        private bool watchdogStarted;
+
         private void Save()
         {
             if (applied.Count == 0 && !appAdded && !cloakTurnedOn)
             {
                 if (File.Exists(Journal)) File.Delete(Journal);
+                RemoveSafetyNet();
                 return;
             }
             List<string> lines = new List<string>();
@@ -150,6 +157,91 @@ namespace PadSwitch
             foreach (string d in applied) lines.Add("dev=" + d);
             Directory.CreateDirectory(Path.GetDirectoryName(Journal));
             File.WriteAllLines(Journal, lines.ToArray(), Encoding.UTF8);
+            if (Guard) WriteSafetyNet();
+        }
+
+        // While pads are hidden, two things make sure they come back even if PadSwitch
+        // never gets to undo it: a watchdog process for a crash or a forced close, and a
+        // script Windows runs at the next sign-in for a power cut. The script needs only
+        // HidHide, so it still works after PadSwitch itself was deleted.
+        private void WriteSafetyNet()
+        {
+            try
+            {
+                StringBuilder s = new StringBuilder();
+                s.AppendLine("@echo off");
+                s.AppendLine("chcp 65001 >nul");
+                s.AppendLine("rem Written by PadSwitch while it hides controllers; shows them again if PadSwitch could not.");
+                s.AppendLine("tasklist /FI \"IMAGENAME eq PadSwitch.exe\" 2>nul | find /I \"PadSwitch.exe\" >nul && exit /b 0");
+                s.AppendLine("if not exist \"" + Cli + "\" goto done");
+                StringBuilder args = new StringBuilder();
+                foreach (string d in applied) args.Append(" --dev-unhide \"" + d + "\"");
+                if (appAdded) args.Append(" --app-unreg \"" + System.Windows.Forms.Application.ExecutablePath + "\"");
+                if (args.Length > 0) s.AppendLine("\"" + Cli + "\"" + args);
+                if (cloakTurnedOn)
+                    s.AppendLine("\"" + Cli + "\" --dev-list | find \"--dev-hide\" >nul || \"" + Cli + "\" --cloak-off");
+                s.AppendLine(":done");
+                s.AppendLine("del \"" + Journal + "\" >nul 2>&1");
+                s.AppendLine("(goto) 2>nul & del \"%~f0\"");
+                File.WriteAllText(Script, s.ToString(), new UTF8Encoding(false));
+                using (Microsoft.Win32.RegistryKey k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(RunOnceKey))
+                    k.SetValue(RunOnceName, "cmd /c \"\"" + Script + "\"\"");
+            }
+            catch (Exception) { }
+            if (watchdogStarted) return;
+            try
+            {
+                ProcessStartInfo w = new ProcessStartInfo(System.Windows.Forms.Application.ExecutablePath,
+                    "--watchdog " + Process.GetCurrentProcess().Id);
+                w.UseShellExecute = false;
+                w.CreateNoWindow = true;
+                Process.Start(w);
+                watchdogStarted = true;
+            }
+            catch (Exception) { }
+        }
+
+        private static void RemoveSafetyNet()
+        {
+            try { if (File.Exists(Script)) File.Delete(Script); } catch (Exception) { }
+            try
+            {
+                using (Microsoft.Win32.RegistryKey k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(RunOnceKey, true))
+                    if (k != null && k.GetValue(RunOnceName) != null) k.DeleteValue(RunOnceName, false);
+            }
+            catch (Exception) { }
+        }
+
+        public static bool SafetyNetPresent
+        {
+            get
+            {
+                using (Microsoft.Win32.RegistryKey k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(RunOnceKey))
+                    return File.Exists(Script) && k != null && k.GetValue(RunOnceName) != null;
+            }
+        }
+
+        // Runs in a second, windowless PadSwitch: waits for the app to end, and if it
+        // ended without showing the pads again, shows them.
+        public static int Watchdog(int pid)
+        {
+            try
+            {
+                Process app;
+                try { app = Process.GetProcessById(pid); } catch (ArgumentException) { app = null; }
+                if (app != null) app.WaitForExit();
+                if (!File.Exists(Journal)) return 0; // closed normally
+                using (System.Threading.Mutex m = new System.Threading.Mutex(false, "PadSwitch.SingleInstance"))
+                {
+                    bool mine;
+                    try { mine = m.WaitOne(0); } catch (System.Threading.AbandonedMutexException) { mine = true; }
+                    if (!mine) return 0; // PadSwitch was opened again and restores by itself
+                    try { new HidHide().Recover(); }
+                    finally { m.ReleaseMutex(); }
+                }
+            }
+            catch (Exception) { return 1; }
+            return 0;
         }
 
         // Undo what an earlier run left behind (for example after a power cut).
@@ -245,6 +337,8 @@ namespace PadSwitch
             public Remap Remap;
             public PadOptions Options = new PadOptions();
             public bool LightSent;
+            public long RetryAt;        // when to try plugging the virtual pad again
+            public bool WaitingForBus;  // the chosen type is kept while ViGEmBus is not there
             public Measurement Measuring;
             public int Type, Battery = -1, Power, Connection, LastRumble;
             public ushort Vendor, Product;
@@ -510,10 +604,21 @@ namespace PadSwitch
                 }
                 catch (Exception e)
                 {
-                    modes[p.Key] = PadMode.Original;
+                    // Keep the chosen type (and its saved setting): try again shortly,
+                    // for example once ViGEmBus has started.
+                    if (bus != null) { bus.Dispose(); bus = null; }
+                    p.WaitingForBus = true;
+                    p.RetryAt = Clock.Now + 5000;
+                    p.Note = L.T("بانتظار ViGEmBus لتطبيق ", "Waiting for ViGEmBus to apply ") + (mode == PadMode.Xbox ? "Xbox" : "PS4");
                     error = e.Message;
                 }
+                if (p.Virtual != null && p.WaitingForBus)
+                {
+                    p.WaitingForBus = false;
+                    p.Note = "";
+                }
             }
+            if (!need && p.WaitingForBus) { p.WaitingForBus = false; p.Note = ""; }
             if (p.Virtual != null) nodesByKey[p.Key] = p.Nodes;
             UpdateHidden();
         }
@@ -561,14 +666,46 @@ namespace PadSwitch
             timeBeginPeriod(1);
             try
             {
+                // A damaged settings file must not stop PadSwitch: start without that file.
                 if (UseSavedCalibration) { calibrations = CalibrationStore.Load(); remaps = RemapStore.Load(); options = PadOptionsStore.Load(); }
                 if (Persist) foreach (KeyValuePair<string, PadMode> kv in SettingsStore.LoadModes()) modes[kv.Key] = kv.Value;
-                Sdl.Start();
+                try { Sdl.Start(); }
+                catch (DllNotFoundException) { throw new InvalidOperationException(SdlMissing); }
+                catch (BadImageFormatException) { throw new InvalidOperationException(SdlMissing); }
+                catch (EntryPointNotFoundException) { throw new InvalidOperationException(SdlMissing); }
                 started = true;
                 wgi = new WgiBattery();
                 Stopwatch clock = Stopwatch.StartNew();
                 long nextScan = 0, nextPress = 0;
                 while (!stop)
+                {
+                    try { Step(clock, ref nextScan, ref nextPress); }
+                    catch (Exception e)
+                    {
+                        // One bad moment (a pad unplugged mid-read, say) must not stop the engine.
+                        error = L.T("حدث خطأ وتابع البرنامج العمل: ", "Something went wrong, PadSwitch kept running: ") + e.Message;
+                        Thread.Sleep(200);
+                    }
+                }
+            }
+            catch (Exception e) { error = e.Message; }
+            finally
+            {
+                LoopCleanup(started);
+            }
+        }
+
+        public static string SdlMissing
+        {
+            get
+            {
+                return L.T("الملف SDL3.dll ناقص أو تالف. فك ضغط ملف PadSwitch كاملًا، واترك SDL3.dll بجانب PadSwitch.exe.",
+                    "SDL3.dll is missing or damaged. Unzip the whole PadSwitch download and keep SDL3.dll next to PadSwitch.exe.");
+            }
+        }
+
+        private void Step(Stopwatch clock, ref long nextScan, ref long nextPress)
+        {
                 {
                     Sdl.SDL_UpdateGamepads();
                     while (true)
@@ -596,23 +733,22 @@ namespace PadSwitch
                     }
                     Thread.Sleep(1);
                 }
-            }
-            catch (Exception e) { error = e.Message; }
-            finally
+        }
+
+        private void LoopCleanup(bool started)
+        {
+            try { DropOrphans(true); } catch (Exception) { }
+            if (wgi != null) wgi.Dispose();
+            foreach (Pad p in pads.Values)
             {
-                DropOrphans(true);
-                if (wgi != null) wgi.Dispose();
-                foreach (Pad p in pads.Values)
-                {
-                    Release(p);
-                    if (p.Handle != IntPtr.Zero) Sdl.SDL_CloseGamepad(p.Handle);
-                }
-                pads.Clear();
-                lock (gate) snapshot = new List<PadInfo>();
-                if (bus != null) bus.Dispose();
-                if (started) Sdl.SDL_Quit();
-                timeEndPeriod(1);
+                try { Release(p); } catch (Exception) { }
+                if (started && p.Handle != IntPtr.Zero) Sdl.SDL_CloseGamepad(p.Handle);
             }
+            pads.Clear();
+            lock (gate) snapshot = new List<PadInfo>();
+            if (bus != null) bus.Dispose();
+            if (started) Sdl.SDL_Quit();
+            timeEndPeriod(1);
         }
 
         private void Forward(Pad p, long now)
@@ -739,6 +875,11 @@ namespace PadSwitch
                 lock (gate) live.Remove(p.Id);
             }
             DropOrphans(false);
+            foreach (Pad p in pads.Values.Where(x => x.WaitingForBus && Clock.Now >= x.RetryAt).ToList())
+            {
+                PadMode want;
+                if (modes.TryGetValue(p.Key, out want)) ApplyMode(p, want);
+            }
             foreach (uint id in present)
             {
                 if (pads.ContainsKey(id)) continue;

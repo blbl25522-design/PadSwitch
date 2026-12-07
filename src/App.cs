@@ -10,7 +10,7 @@ using System.Threading;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("PadSwitch")]
-[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
 
 namespace PadSwitch
 {
@@ -637,6 +637,23 @@ namespace PadSwitch
                 Startup.KeyPath = realKey;
                 try { Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(@"Software\PadSwitchTest", false); } catch (Exception) { }
             }
+            string realCal = CalibrationStore.File_;
+            string badCal = Path.Combine(Path.GetTempPath(), "padswitch-bad-calibration.txt");
+            try
+            {
+                CalibrationStore.File_ = badCal;
+                File.WriteAllBytes(badCal, new byte[] { 0xFF, 0xFE, 0x00, 0x41, 0x09, 0x09, 0x0A, 0xC3 });
+                bool garbage = CalibrationStore.Load().Count == 0;
+                File.WriteAllText(badCal, "a\tx\ty\nb\t1\t2\t3\t99999\nc\t1\t2\t3\t4\n");
+                bool partial = CalibrationStore.Load().Count == 1;
+                bool locked;
+                using (FileStream hold = new FileStream(badCal, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                    locked = CalibrationStore.Load().Count == 0;
+                Check("Damaged or locked calibration file is ignored, good lines kept", garbage && partial && locked, "");
+            }
+            catch (Exception e) { Check("Damaged or locked calibration file is ignored, good lines kept", false, e.Message); }
+            finally { CalibrationStore.File_ = realCal; try { File.Delete(badCal); } catch (Exception) { } }
+            Check("SDL3.dll missing message is clear in both languages", Engine.SdlMissing.Contains("SDL3.dll"), "");
             Check("Light colour saved and dimmed", pink != null && pink.Color == 0xFF00A0 && pink.Shown(50) == 0x7F0050
                 && PadOptions.Parse("100,50").Color == PadOptions.DefaultColor && PadOptions.Parse("100,50,ZZZ") == null, "");
             Check("HidHide list parsing", HidHide.Parse("--dev-hide \"HID\\A\\1\"\r\n--app-reg \"C:\\x.exe\"", "--dev-hide").SetEquals(new[] { @"HID\A\1" }), "");
@@ -990,9 +1007,45 @@ namespace PadSwitch
 
     internal static class Program
     {
+        // SDL3.dll next to the exe, 64-bit and loadable.
+        public static bool SdlPresent()
+        {
+            try { Sdl.SDL_GetVersion(); return true; }
+            catch (DllNotFoundException) { return false; }
+            catch (BadImageFormatException) { return false; }
+            catch (EntryPointNotFoundException) { return false; }
+        }
+
+        public static string ErrorLog = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"PadSwitch\error.log");
+
+        private static void Report(Exception e)
+        {
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(ErrorLog));
+                File.AppendAllText(ErrorLog, DateTime.Now.ToString("s") + "  " + e + Environment.NewLine + Environment.NewLine, Encoding.UTF8);
+            }
+            catch (Exception) { }
+            try
+            {
+                MessageBox.Show(L.T("حدث خطأ غير متوقع، وتابع PadSwitch العمل. إذا تكرر، أرسل الملف error.log من صفحة Issues في GitHub:\n",
+                        "Something unexpected went wrong; PadSwitch kept running. If it happens again, send error.log on the GitHub Issues page:\n") + ErrorLog,
+                    "PadSwitch", MessageBoxButtons.OK, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button1,
+                    L.English ? (MessageBoxOptions)0 : MessageBoxOptions.RtlReading | MessageBoxOptions.RightAlign);
+            }
+            catch (Exception) { }
+        }
+
         [STAThread]
         private static int Main(string[] args)
         {
+            // The watchdog runs beside the app and must not take the single-instance lock.
+            int watched;
+            if (args.Length == 2 && args[0] == "--watchdog" && int.TryParse(args[1], out watched)) return HidHide.Watchdog(watched);
+            // Crash tests: the parent must not hold the single-instance lock, or the watchdog would stand back.
+            if (args.Length == 2 && args[0] == "--crash-child") return EngineTest.CrashChild(args[1]);
+            if (args.Length == 2 && args[0] == "--crash-test") return EngineTest.Crash(args[1]);
             L.English = SettingsStore.LoadEnglish();
             Theme.Apply(SettingsStore.LoadValue("theme") != "light");
             // Logic checks only (no devices, no HidHide), so they may run beside an open PadSwitch.
@@ -1030,6 +1083,17 @@ namespace PadSwitch
                 if (args.Length == 2 && args[0] == "--window-test") return EngineTest.Window(args[1]);
                 if (args.Length == 2 && args[0] == "--preview-remap") { RemapDialog.Preview(args[1]); return 0; }
                 Startup.Refresh(Application.ExecutablePath);
+                if (!SdlPresent())
+                {
+                    MessageBox.Show(Engine.SdlMissing, "PadSwitch", MessageBoxButtons.OK, MessageBoxIcon.Error, MessageBoxDefaultButton.Button1,
+                        L.English ? (MessageBoxOptions)0 : MessageBoxOptions.RtlReading | MessageBoxOptions.RightAlign);
+                    return 3;
+                }
+                // Anything unexpected: a clear message and a log, not a crash dialog in English.
+                Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+                Application.ThreadException += delegate(object s, ThreadExceptionEventArgs e) { Report(e.Exception); };
+                AppDomain.CurrentDomain.UnhandledException += delegate(object s, UnhandledExceptionEventArgs e) { Report(e.ExceptionObject as Exception); };
+                HidHide.Guard = true;
                 MainForm main = new MainForm();
                 // Started by Windows at sign-in: stay out of the way on the taskbar.
                 if (args.Length == 1 && args[0] == Startup.Argument) main.WindowState = FormWindowState.Minimized;

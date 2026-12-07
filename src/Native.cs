@@ -174,8 +174,11 @@ namespace PadSwitch
 
         private static uint Code(uint function, uint access) { return (0x2Au << 16) | (access << 14) | (function << 2); }
 
+        public static volatile bool TestMissing; // tests: act as if ViGEmBus were not running
+
         public VigemBus()
         {
+            if (TestMissing) throw new InvalidOperationException(L.T("تعذر الاتصال بـ ViGEmBus. تأكد من أنه مثبت ويعمل.", "Could not connect to ViGEmBus. Make sure it is installed and running."));
             Guid g = BusGuid;
             IntPtr set = SetupDiGetClassDevsW(ref g, IntPtr.Zero, IntPtr.Zero, 0x12);
             if (set == Invalid) throw new Win32Exception();
@@ -249,6 +252,7 @@ namespace PadSwitch
         // product 0 = the usual id; tests pass their own so the engine can tell their pad apart.
         public VirtualPad Plug(PadMode mode, ushort product = 0)
         {
+            if (TestMissing) throw new InvalidOperationException(L.T("تعذر الاتصال بـ ViGEmBus. تأكد من أنه مثبت ويعمل.", "Could not connect to ViGEmBus. Make sure it is installed and running."));
             bool ds4 = mode == PadMode.Ps4;
             if (product == 0) product = (ushort)(ds4 ? 0x05C4 : 0x028E);
             int error = 0;
