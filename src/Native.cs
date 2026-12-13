@@ -40,6 +40,33 @@ namespace PadSwitch
         [DllImport(Dll, CallingConvention = C)] public static extern int SDL_GetGamepadConnectionState(IntPtr pad);
         [DllImport(Dll, CallingConvention = C)] [return: MarshalAs(UnmanagedType.I1)] public static extern bool SDL_RumbleGamepad(IntPtr pad, ushort low, ushort high, uint ms);
         [DllImport(Dll, CallingConvention = C)] [return: MarshalAs(UnmanagedType.I1)] public static extern bool SDL_SetGamepadLED(IntPtr pad, byte red, byte green, byte blue);
+        [DllImport(Dll, CallingConvention = C)] [return: MarshalAs(UnmanagedType.I1)] private static extern bool SDL_GamepadHasSensor(IntPtr pad, int type);
+        [DllImport(Dll, CallingConvention = C)] [return: MarshalAs(UnmanagedType.I1)] private static extern bool SDL_SetGamepadSensorEnabled(IntPtr pad, int type, [MarshalAs(UnmanagedType.I1)] bool enabled);
+        [DllImport(Dll, CallingConvention = C)] [return: MarshalAs(UnmanagedType.I1)] private static extern bool SDL_GetGamepadSensorData(IntPtr pad, int type, [Out] float[] data, int count);
+        private const int SensorAccel = 1, SensorGyro = 2;
+
+        // Turns on the pad's motion sensors; false when it has no gyro.
+        public static bool EnableMotion(IntPtr pad)
+        {
+            if (!SDL_GamepadHasSensor(pad, SensorGyro) || !SDL_SetGamepadSensorEnabled(pad, SensorGyro, true)) return false;
+            if (SDL_GamepadHasSensor(pad, SensorAccel)) SDL_SetGamepadSensorEnabled(pad, SensorAccel, true);
+            return true;
+        }
+
+        // SDL gives rad/s and m/s^2 in its own axes, which are the DualShock 4's axes.
+        public static Motion ReadMotion(IntPtr pad)
+        {
+            float[] g = new float[3], a = new float[3];
+            SDL_GetGamepadSensorData(pad, SensorGyro, g, 3);
+            SDL_GetGamepadSensorData(pad, SensorAccel, a, 3);
+            return Motion.FromSdl(g, a);
+        }
+
+        public static void ReadMotionRaw(IntPtr pad, float[] gyro, float[] accel)
+        {
+            SDL_GetGamepadSensorData(pad, SensorGyro, gyro, 3);
+            SDL_GetGamepadSensorData(pad, SensorAccel, accel, 3);
+        }
 
         public static string Utf8(IntPtr p)
         {
@@ -270,12 +297,21 @@ namespace PadSwitch
                     Unplug(serial);
                     throw new Win32Exception(error);
                 }
-                return new VirtualPad(this, serial, mode);
+                return new VirtualPad(this, serial, mode, product);
             }
             throw new Win32Exception(error);
         }
 
         internal int Unplug(uint serial) { return Io(Code(0x802, W), Packet(8, serial), false); }
+
+        // The DualShock 4 report with motion (DS4_REPORT_EX, 63 bytes); needs ViGEmBus 1.17 or later.
+        private const int ExSize = 8 + 63;
+        internal int SubmitEx(uint serial, byte[] report)
+        {
+            byte[] p = Packet(ExSize, serial);
+            report.CopyTo(p, 8);
+            return Io(Code(0xA03, W), p, false);
+        }
 
         internal int Submit(uint serial, PadMode mode, byte[] report)
         {
@@ -320,12 +356,15 @@ namespace PadSwitch
         private int rumble; // large << 8 | small
         public readonly uint Serial;
         public readonly PadMode Mode;
+        public readonly ushort Product;
+        private readonly System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
 
-        internal VirtualPad(VigemBus bus, uint serial, PadMode mode)
+        internal VirtualPad(VigemBus bus, uint serial, PadMode mode, ushort product)
         {
             this.bus = bus;
             Serial = serial;
             Mode = mode;
+            Product = product;
             rumbleThread = new Thread(RumbleLoop);
             rumbleThread.IsBackground = true;
             rumbleThread.Start();
@@ -354,6 +393,13 @@ namespace PadSwitch
         }
 
         public int Submit(PadState s) { return bus.Submit(Serial, Mode, Mode == PadMode.Ps4 ? Mapper.ToDs4(s) : Mapper.ToXbox(s)); }
+
+        // PS4 only: buttons plus gyro and accelerometer. The timestamp counts in 16/3 microseconds, as on a real pad.
+        public int Submit(PadState s, Motion m, int battery)
+        {
+            ushort stamp = (ushort)(clock.ElapsedTicks * 3000000L / 16 / System.Diagnostics.Stopwatch.Frequency);
+            return bus.SubmitEx(Serial, Mapper.ToDs4Ex(s, m, stamp, battery));
+        }
 
         public void Dispose()
         {

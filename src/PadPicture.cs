@@ -1,23 +1,86 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.IO;
 using System.Windows.Forms;
 
 namespace PadSwitch
 {
-    // A small drawing of the pad that lights up whatever is pressed, in its real place,
-    // and moves the stick dots with the sticks. Two layouts: Xbox style (offset sticks)
-    // and PlayStation style (symmetric sticks, touchpad).
+    // A photo of the pad. Whatever is pressed glows green in its real place on the photo,
+    // the stick dots move with the sticks, and the triggers fill as they are pulled.
     internal sealed class PadPicture : Control
     {
-        private const float W = 120, H = 84; // drawing space, scaled to the control
-        private static Color Body { get { return Theme.PicBody; } }
-        private static Color Edge { get { return Theme.PicEdge; } }
-        private static Color Part { get { return Theme.PicPart; } }
-        private static Color Lit { get { return Theme.PicLit; } }
-        private static Color Ink { get { return Theme.PicInk; } }
+        // Spots in the 395-pixel-wide crop each photo was cut from: x, y, radius.
+        private sealed class Layout_
+        {
+            public string File;
+            public float[][] Spots = new float[21][]; // by SDL button
+            public float[] LeftStick, RightStick;
+            public float[] Touchpad;                   // x, y, w, h
+        }
 
-        private bool playStation;
+        private static float[] P(float x, float y, float r) { return new[] { x, y, r }; }
+
+        private static Layout_ Make(string file, float[] south, float[] east, float[] west, float[] north,
+            float[] back, float[] guide, float[] start, float[] lb, float[] rb,
+            float[] up, float[] down, float[] left, float[] right, float[] misc, float[] ls, float[] rs)
+        {
+            Layout_ l = new Layout_ { File = file, LeftStick = ls, RightStick = rs };
+            float[][] s = { south, east, west, north, back, guide, start, null, null, lb, rb, up, down, left, right, misc };
+            for (int i = 0; i < s.Length; i++) l.Spots[i] = s[i];
+            return l;
+        }
+
+        private static readonly Dictionary<PadShape, Layout_> Layouts = new Dictionary<PadShape, Layout_>
+        {
+            { PadShape.Ps4, Touch(Make("ps4", P(308, 111, 12), P(335, 85, 12), P(281, 85, 12), P(308, 58, 12),
+                P(118, 47, 7), P(192, 140, 8), P(268, 47, 7), P(80, 24, 14), P(305, 24, 14),
+                P(78, 64, 9), P(78, 106, 9), P(57, 85, 9), P(100, 85, 9), null, P(132, 135, 26), P(255, 135, 26)), 137, 32, 120, 63) },
+            { PadShape.Ps5, Touch(Make("ps5", P(308, 110, 12), P(335, 83, 12), P(283, 83, 12), P(308, 58, 12),
+                P(114, 44, 7), P(200, 131, 8), P(281, 44, 7), P(87, 22, 14), P(305, 22, 14),
+                P(87, 62, 9), P(87, 102, 9), P(66, 82, 9), P(107, 82, 9), P(200, 152, 6), P(137, 127, 25), P(255, 127, 25)), 127, 22, 145, 73) },
+            { PadShape.Xbox, Make("xbox", P(294, 100, 12), P(319, 76, 12), P(269, 76, 12), P(294, 51, 12),
+                P(172, 76, 7), P(200, 41, 12), P(226, 76, 7), P(115, 12, 14), P(285, 12, 14),
+                P(151, 115, 8), P(151, 148, 8), P(134, 131, 8), P(169, 131, 8), P(200, 95, 6), P(106, 75, 25), P(245, 127, 25)) },
+            { PadShape.Xbox360, Make("x360", P(298, 98, 12), P(325, 73, 12), P(272, 73, 12), P(298, 48, 12),
+                P(163, 75, 7), P(200, 74, 18), P(237, 75, 7), P(105, 17, 14), P(295, 17, 14),
+                P(148, 110, 9), P(148, 144, 9), P(131, 127, 9), P(165, 127, 9), null, P(101, 72, 24), P(248, 127, 24)) },
+            { PadShape.SwitchPro, Make("pro", P(283, 90, 12), P(309, 66, 12), P(257, 66, 12), P(283, 43, 12),
+                P(145, 41, 7), P(213, 65, 7), P(232, 41, 7), P(95, 11, 14), P(295, 11, 14),
+                P(136, 94, 8), P(136, 129, 8), P(119, 111, 8), P(154, 111, 8), P(164, 65, 7), P(94, 64, 24), P(230, 111, 24)) },
+            { PadShape.JoyCon, Make("joycon", P(265, 77, 9), P(285, 61, 9), P(246, 61, 9), P(265, 42, 9),
+                P(146, 26, 6), P(252, 161, 8), P(242, 26, 6), P(125, 6, 12), P(265, 6, 12),
+                P(123, 102, 9), P(123, 136, 9), P(105, 119, 9), P(141, 119, 9), P(134, 161, 7), P(123, 59, 20), P(266, 120, 20)) },
+            { PadShape.EightBitDo, Make("8bitdo", P(287, 90, 12), P(312, 66, 12), P(262, 66, 12), P(287, 43, 12),
+                P(165, 65, 7), P(191, 38, 10), P(215, 65, 7), P(82, 10, 14), P(292, 10, 14),
+                P(142, 95, 8), P(142, 130, 8), P(125, 112, 8), P(160, 112, 8), P(190, 81, 6), P(92, 65, 25), P(239, 111, 25)) },
+            { PadShape.GameSir, Make("gamesir", P(295, 85, 12), P(319, 62, 12), P(271, 62, 12), P(295, 40, 12),
+                P(178, 61, 7), P(202, 35, 10), P(226, 61, 7), P(115, 10, 14), P(282, 10, 14),
+                P(154, 92, 8), P(154, 126, 8), P(136, 109, 8), P(171, 109, 8), P(202, 130, 6), P(109, 60, 25), P(252, 107, 25)) },
+        };
+
+        private static Layout_ Touch(Layout_ l, float x, float y, float w, float h) { l.Touchpad = new[] { x, y, w, h }; return l; }
+
+        private static readonly Dictionary<string, Image> Photos = new Dictionary<string, Image>();
+
+        private static Image Photo(string file)
+        {
+            Image img;
+            if (Photos.TryGetValue(file, out img)) return img;
+            try
+            {
+                using (Stream s = typeof(PadPicture).Assembly.GetManifestResourceStream("PadSwitch.pads." + file + ".png"))
+                    img = s == null ? null : new Bitmap(Image.FromStream(s));
+            }
+            catch (Exception) { img = null; }
+            Photos[file] = img;
+            return img;
+        }
+
+        public static bool HasPhoto(PadShape shape) { return Photo(Layouts[shape].File) != null; }
+
+        private PadShape shape;
         private PadState state;
 
         public PadPicture()
@@ -28,12 +91,12 @@ namespace PadSwitch
             Margin = new Padding(0);
         }
 
-        // SDL types 4, 5, 6 are PS3, PS4 and PS5.
-        public void SetPad(int type, PadState s)
+        public PadShape Shape_ { get { return shape; } }
+
+        public void SetPad(PadShape kind, PadState s, int lightColor)
         {
-            bool ps = type == 4 || type == 5 || type == 6;
-            if (ps == playStation && s.Same(state)) return;
-            playStation = ps;
+            if (kind == shape && s.Same(state)) return;
+            shape = kind;
             state = s;
             Invalidate();
         }
@@ -44,146 +107,77 @@ namespace PadSwitch
         {
             Graphics g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
-            float k = Math.Min(ClientSize.Width / W, ClientSize.Height / H);
-            g.TranslateTransform((ClientSize.Width - W * k) / 2, (ClientSize.Height - H * k) / 2);
-            g.ScaleTransform(k, k);
-
-            // Triggers fill with how far they are pulled; bumpers light when held.
-            Trigger(g, 16, state.LT);
-            Trigger(g, 80, state.RT);
-            Shape(g, Rounded(15, 9, 26, 6, 3), On(9));
-            Shape(g, Rounded(79, 9, 26, 6, 3), On(10));
-
-            // Outline first with a wide pen, then fill: only the outer edge stays visible.
-            using (GraphicsPath body = BodyPath())
-            using (SolidBrush b = new SolidBrush(Body))
-            using (Pen p = new Pen(Edge, 2.4f))
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            Layout_ l = Layouts[shape];
+            Image img = Photo(l.File);
+            if (img == null) return;
+            float k = Math.Min((float)ClientSize.Width / img.Width, (float)ClientSize.Height / img.Height);
+            float w = img.Width * k, h = img.Height * k;
+            RectangleF box = new RectangleF((ClientSize.Width - w) / 2, (ClientSize.Height - h) / 2, w, h);
+            using (GraphicsPath frame = Theme.Rounded(box, 8))
             {
-                g.DrawPath(p, body);
-                g.FillPath(b, body);
+                g.SetClip(frame);
+                g.DrawImage(img, box);
+                g.ResetClip();
             }
+            // Photo spots are in the 395-wide crop; scale to the box.
+            float u = w / 395f;
+            Func<float, float> X = v => box.X + v * u;
+            Func<float, float> Y = v => box.Y + v * u;
+            Color lit = Color.FromArgb(150, 60, 235, 120);
 
-            if (playStation)
+            // Triggers: a bar above each bumper fills as it is pulled.
+            Trigger(g, l.Spots[9], state.LT, X, Y, u);
+            Trigger(g, l.Spots[10], state.RT, X, Y, u);
+            if (l.Touchpad != null && On(20))
+                using (GraphicsPath t = Theme.Rounded(new RectangleF(X(l.Touchpad[0]), Y(l.Touchpad[1]), l.Touchpad[2] * u, l.Touchpad[3] * u), 6 * u))
+                using (SolidBrush b = new SolidBrush(Color.FromArgb(110, 60, 235, 120))) g.FillPath(b, t);
+            for (int i = 0; i <= 15; i++)
             {
-                DPad(g, 32, 36);
-                Face(g, 88, 36, true);
-                Shape(g, Rounded(47, 20, 26, 17, 3), On(20));        // touchpad
-                Shape(g, Rounded(38, 21, 5, 8, 2), On(4));           // share
-                Shape(g, Rounded(77, 21, 5, 8, 2), On(6));           // options
-                Dot(g, 60, 46, 3.2f, On(5));                         // PS
-                Stick(g, 46, 58, state.LX, state.LY, On(7));
-                Stick(g, 74, 58, state.RX, state.RY, On(8));
+                float[] s = l.Spots[i];
+                if (s == null || !On(i)) continue;
+                Glow(g, X(s[0]), Y(s[1]), Math.Max(3.5f, s[2] * u * 1.15f), lit);
             }
-            else
-            {
-                Stick(g, 33, 34, state.LX, state.LY, On(7));
-                DPad(g, 47, 56);
-                Stick(g, 73, 56, state.RX, state.RY, On(8));
-                Face(g, 88, 34, false);
-                Dot(g, 60, 22, 4.2f, On(5));                         // guide
-                Dot(g, 52, 34, 2.4f, On(4));                         // view
-                Dot(g, 68, 34, 2.4f, On(6));                         // menu
-                Dot(g, 60, 42, 1.8f, On(15));                        // share
-            }
+            Stick(g, l.LeftStick, state.LX, state.LY, On(7), X, Y, u);
+            Stick(g, l.RightStick, state.RX, state.RY, On(8), X, Y, u);
         }
 
-        private static GraphicsPath BodyPath()
+        private static void Glow(Graphics g, float x, float y, float r, Color c)
         {
-            GraphicsPath p = new GraphicsPath(FillMode.Winding);
-            p.AddEllipse(6, 22, 40, 58);   // left grip
-            p.AddEllipse(74, 22, 40, 58);  // right grip
-            using (GraphicsPath top = Rounded(14, 13, 92, 44, 16)) p.AddPath(top, false);
-            return p;
+            using (SolidBrush b = new SolidBrush(c)) g.FillEllipse(b, x - r, y - r, r * 2, r * 2);
+            using (Pen p = new Pen(Color.FromArgb(230, 120, 255, 170), 1.4f)) g.DrawEllipse(p, x - r, y - r, r * 2, r * 2);
         }
 
-        private static GraphicsPath Rounded(float x, float y, float w, float h, float r)
+        private static void Trigger(Graphics g, float[] bumper, short value, Func<float, float> X, Func<float, float> Y, float u)
         {
-            GraphicsPath p = new GraphicsPath();
-            float d = r * 2;
-            p.AddArc(x, y, d, d, 180, 90);
-            p.AddArc(x + w - d, y, d, d, 270, 90);
-            p.AddArc(x + w - d, y + h - d, d, d, 0, 90);
-            p.AddArc(x, y + h - d, d, d, 90, 90);
-            p.CloseFigure();
-            return p;
-        }
-
-        private static void Shape(Graphics g, GraphicsPath path, bool lit)
-        {
-            using (path)
-            using (SolidBrush b = new SolidBrush(lit ? Lit : Part))
-            using (Pen p = new Pen(Edge, 0.8f))
+            float pulled = Math.Max(0, (int)value) / 32767f;
+            if (bumper == null || pulled < 0.05f) return;
+            float bw = 46 * u, bh = 5 * u, x = X(bumper[0]) - bw / 2, y = Math.Max(1, Y(bumper[1]) - 9 * u);
+            using (GraphicsPath slot = Theme.Rounded(new RectangleF(x, y, bw, bh), bh / 2))
+            using (SolidBrush back = new SolidBrush(Color.FromArgb(150, 20, 24, 30)))
+            using (SolidBrush fill = new SolidBrush(Color.FromArgb(235, 60, 235, 120)))
             {
-                g.FillPath(b, path);
-                g.DrawPath(p, path);
+                g.FillPath(back, slot);
+                g.SetClip(slot);
+                g.FillRectangle(fill, x, y, bw * pulled, bh);
+                g.ResetClip();
             }
         }
 
-        private static void Dot(Graphics g, float x, float y, float r, bool lit)
+        private static void Stick(Graphics g, float[] s, short sx, short sy, bool clicked, Func<float, float> X, Func<float, float> Y, float u)
         {
-            GraphicsPath p = new GraphicsPath();
-            p.AddEllipse(x - r, y - r, r * 2, r * 2);
-            Shape(g, p, lit);
-        }
-
-        private static void Trigger(Graphics g, float x, short value)
-        {
-            using (GraphicsPath slot = Rounded(x, 1, 24, 7, 3))
-            using (SolidBrush b = new SolidBrush(Part))
-            using (Pen p = new Pen(Edge, 0.8f))
-            {
-                g.FillPath(b, slot);
-                float pulled = Math.Max(0, (int)value) / 32767f;
-                if (pulled > 0.02f)
-                {
-                    GraphicsState saved = g.Save();
-                    g.SetClip(slot);
-                    using (SolidBrush lit = new SolidBrush(Lit)) g.FillRectangle(lit, x, 1, 24 * pulled, 7);
-                    g.Restore(saved);
-                }
-                g.DrawPath(p, slot);
-            }
-        }
-
-        private void Stick(Graphics g, float x, float y, short sx, short sy, bool clicked)
-        {
-            Dot(g, x, y, 8.5f, clicked);
-            float dx = sx / 32768f * 4.5f, dy = sy / 32768f * 4.5f; // SDL: down is positive
+            if (s == null) return;
+            float cx = X(s[0]), cy = Y(s[1]), r = s[2] * u;
+            if (clicked) Glow(g, cx, cy, r, Color.FromArgb(120, 60, 235, 120));
             bool moved = Math.Abs((int)sx) > 8000 || Math.Abs((int)sy) > 8000;
-            using (SolidBrush b = new SolidBrush(moved ? Lit : Ink))
-                g.FillEllipse(b, x + dx - 3.2f, y + dy - 3.2f, 6.4f, 6.4f);
-        }
-
-        private void DPad(Graphics g, float x, float y)
-        {
-            const float a = 3.2f, l = 7.5f;
-            Shape(g, Rounded(x - a, y - l, a * 2, l - 1, 1), On(11)); // up
-            Shape(g, Rounded(x - a, y + 1, a * 2, l - 1, 1), On(12)); // down
-            Shape(g, Rounded(x - l, y - a, l - 1, a * 2, 1), On(13)); // left
-            Shape(g, Rounded(x + 1, y - a, l - 1, a * 2, 1), On(14)); // right
-        }
-
-        // South, east, west, north = SDL buttons 0..3.
-        private void Face(Graphics g, float x, float y, bool ps)
-        {
-            const float d = 8.2f, r = 4.4f;
-            float[][] at = { new[] { x, y + d }, new[] { x + d, y }, new[] { x - d, y }, new[] { x, y - d } };
-            string[] labels = ps ? new[] { "✕", "○", "□", "△" } : new[] { "A", "B", "X", "Y" };
-            Color[] tints = ps
-                ? new[] { Color.FromArgb(140, 170, 235), Color.FromArgb(235, 120, 130), Color.FromArgb(225, 150, 210), Color.FromArgb(110, 210, 180) }
-                : new[] { Color.FromArgb(110, 200, 110), Color.FromArgb(230, 100, 100), Color.FromArgb(100, 150, 235), Color.FromArgb(235, 200, 90) };
-            using (Font f = new Font("Segoe UI Symbol", 4.6f, FontStyle.Bold, GraphicsUnit.Point))
-            using (StringFormat c = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
-            {
-                for (int i = 0; i < 4; i++)
-                {
-                    bool lit = On(i);
-                    Dot(g, at[i][0], at[i][1], r, lit);
-                    using (SolidBrush ink = new SolidBrush(lit ? Color.FromArgb(20, 40, 25) : tints[i]))
-                        g.DrawString(labels[i], f, ink, new RectangleF(at[i][0] - r, at[i][1] - r + 0.3f, r * 2, r * 2), c);
-                }
-            }
+            if (!moved && !clicked) return;
+            float dx = sx / 32768f * r * 0.75f, dy = sy / 32768f * r * 0.75f; // SDL: down is positive
+            float d = Math.Max(3f, r * 0.32f);
+            using (SolidBrush b = new SolidBrush(Color.FromArgb(240, 70, 240, 130)))
+                g.FillEllipse(b, cx + dx - d, cy + dy - d, d * 2, d * 2);
+            using (Pen p = new Pen(Color.FromArgb(200, 255, 255, 255), 1f))
+                g.DrawEllipse(p, cx + dx - d, cy + dy - d, d * 2, d * 2);
         }
     }
 }

@@ -72,7 +72,7 @@ namespace PadSwitch
                     if (!line.StartsWith("mode=")) continue;
                     string[] parts = line.Substring(5).Split('\t');
                     PadMode m;
-                    if (parts.Length == 2 && Enum.TryParse(parts[1], out m) && m != PadMode.Original) modes[parts[0]] = m;
+                    if (parts.Length == 2 && Enum.TryParse(parts[1], out m)) modes[parts[0]] = m;
                 }
             }
             catch (Exception) { }
@@ -81,12 +81,21 @@ namespace PadSwitch
 
         public static void Save(bool hide, Dictionary<string, PadMode> modes)
         {
+            Save(hide, modes, PadMode.Original, false, "");
+        }
+
+        // An explicit "Original" is kept only when other pads default to something else.
+        public static void Save(bool hide, Dictionary<string, PadMode> modes, PadMode others, bool unique, string profile)
+        {
             List<string> lines = new List<string>();
             lines.Add("hide=" + (hide ? "1" : "0"));
             lines.Add("lang=" + (L.English ? "en" : "ar"));
             lines.Add("theme=" + (Theme.Dark ? "dark" : "light"));
+            if (others != PadMode.Original) lines.Add("default=" + others);
+            if (unique) lines.Add("unique=1");
+            if (!string.IsNullOrEmpty(profile)) lines.Add("profile=" + profile);
             foreach (KeyValuePair<string, PadMode> kv in modes)
-                if (kv.Value != PadMode.Original) lines.Add("mode=" + kv.Key + "\t" + kv.Value);
+                if (kv.Value != others) lines.Add("mode=" + kv.Key + "\t" + kv.Value);
             lock (Gate)
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(File_));

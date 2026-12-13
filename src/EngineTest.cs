@@ -51,6 +51,64 @@ namespace PadSwitch
             return n;
         }
 
+        // Motion round trip: a virtual PS4 pad gets known gyro and accelerometer values
+        // through the extended report, and SDL must read the same values back.
+        public static bool MotionRoundTrip(VigemBus bus, out string note)
+        {
+            note = "";
+            Sdl.Start();
+            try
+            {
+                HashSet<uint> before = new HashSet<uint>(Sdl.Gamepads());
+                using (VirtualPad pad = bus.Plug(PadMode.Ps4, TestProduct))
+                {
+                    Motion m = new Motion { GX = 1600, GY = -3200, GZ = 4800, AX = 820, AY = 8192, AZ = -1640 };
+                    PadState cross = new PadState();
+                    cross.Buttons = 1u << 0;
+                    Thread.Sleep(500);
+                    int sent = pad.Submit(cross, m, 70);
+                    if (sent != 0) { note = "extended report refused, code " + sent; return false; }
+                    uint id = 0;
+                    Until(delegate { Sdl.SDL_UpdateGamepads(); id = Sdl.Gamepads().FirstOrDefault(i => !before.Contains(i)); return id != 0; }, 8000);
+                    if (id == 0) { note = "virtual pad not seen"; return false; }
+                    IntPtr h = Sdl.SDL_OpenGamepad(id);
+                    bool has = Sdl.EnableMotion(h);
+                    float[] g = new float[3], a = new float[3];
+                    Motion back = new Motion();
+                    bool same = Until(delegate
+                    {
+                        pad.Submit(cross, m, 70);
+                        Sdl.SDL_UpdateGamepads();
+                        Sdl.ReadMotionRaw(h, g, a);
+                        back = Motion.FromSdl(g, a);
+                        return Math.Abs(back.GX - m.GX) <= 40 && Math.Abs(back.GY - m.GY) <= 40 && Math.Abs(back.GZ - m.GZ) <= 40
+                            && Math.Abs(back.AX - m.AX) <= 80 && Math.Abs(back.AY - m.AY) <= 80 && Math.Abs(back.AZ - m.AZ) <= 80;
+                    }, 3000);
+                    bool button = Sdl.SDL_GetGamepadButton(h, 0);
+                    note = "has gyro " + has + ", cross " + button + ", sdl gyro " + g[0].ToString("0.000") + " " + g[1].ToString("0.000") + " " + g[2].ToString("0.000")
+                        + " accel " + a[0].ToString("0.00") + " " + a[1].ToString("0.00") + " " + a[2].ToString("0.00")
+                        + " -> " + back.GX + " " + back.GY + " " + back.GZ + " / " + back.AX + " " + back.AY + " " + back.AZ;
+                    Sdl.SDL_CloseGamepad(h);
+                    return has && same && button;
+                }
+            }
+            finally { Sdl.SDL_Quit(); }
+        }
+
+        public static int GyroProbe(string output)
+        {
+            try
+            {
+                using (VigemBus bus = new VigemBus())
+                {
+                    string note;
+                    Check("Gyro and accelerometer reach a virtual PS4 pad and read back the same", MotionRoundTrip(bus, out note), note);
+                }
+            }
+            catch (Exception e) { Check("Unexpected error", false, e.ToString()); }
+            return Finish(output);
+        }
+
         public static int Run(string output)
         {
             VigemBus bus = null;
@@ -175,6 +233,102 @@ namespace PadSwitch
                     Check("Once ViGEmBus is back the Xbox choice applies by itself", applied, "");
                     engine.SetMode(again.Id, PadMode.Original);
                 }
+
+                // Brawlhalla profile and motion: two stand-ins become PS4 pads with their own ids,
+                // and the gyro of a stand-in reaches its converted pad.
+                if (source == null) { source = bus.Plug(PadMode.Ps4, TestProduct); source.Submit(new PadState()); }
+                using (VirtualPad second = bus.Plug(PadMode.Ps4, TestProduct))
+                {
+                    second.Submit(new PadState());
+                    Until(delegate { return engine.Snapshot.Count(p => p.CanConvert && p.Type == 5) >= 2; }, 8000);
+                    List<PadInfo> two = engine.Snapshot.Where(p => p.CanConvert && p.Type == 5).ToList();
+                    Check("Stand-ins report a gyro", two.Count >= 2 && two.All(p => p.HasMotion), string.Join(", ", two.Select(p => p.Id + ":" + p.HasMotion).ToArray()));
+                    foreach (PadInfo p in two) { engine.SetRemap(p.Id, null); engine.SetOptions(p.Id, new PadOptions()); }
+                    engine.ApplyProfile(PadProfile.Brawlhalla());
+                    bool both = Until(delegate { return engine.Snapshot.Count(p => p.Converted && p.Mode == PadMode.Ps4) >= 2; }, 6000);
+                    List<string> ids = null;
+                    bool own = Until(delegate { ids = HidPaths("vid_054c&pid_05c4").Concat(HidPaths("vid_054c&pid_05c5")).ToList(); return HidPaths("vid_054c&pid_05c4").Count > 0 && HidPaths("vid_054c&pid_05c5").Count > 0; }, 5000);
+                    Check("Brawlhalla profile: every pad becomes PS4 with its own product id (05C4, 05C5)", both && own && engine.Profile == PadProfile.BrawlhallaId,
+                        "converted " + engine.Snapshot.Count(p => p.Converted) + ", hid " + (ids == null ? 0 : ids.Count));
+
+                    // Which converted pad belongs to which stand-in is not fixed (and a real pad may be
+                    // converted too), so look at every converted PS4 pad: one must carry the turn.
+                    Motion turn = new Motion { GX = 1600, GY = -3200, GZ = 4800, AX = 820, AY = 8192, AZ = -1640 };
+                    List<byte[]> got = null;
+                    Func<List<byte[]>> reports = delegate
+                    {
+                        source.Submit(new PadState(), turn, 80); second.Submit(new PadState(), turn, 80);
+                        List<byte[]> all = new List<byte[]>();
+                        for (ushort pid = 0x05C4; pid <= 0x05C7; pid++)
+                            foreach (string path in HidPaths("vid_054c&pid_" + pid.ToString("x4")))
+                            {
+                                byte[] r = LatestReport(path, 250);
+                                if (r != null) all.Add(r);
+                            }
+                        return all;
+                    };
+                    bool arrived = Until(delegate { got = reports(); return got.Count(r => Near(r, turn, 60)) >= 2; }, 6000);
+                    Check("Gyro and accelerometer reach the converted PS4 pads", arrived, got == null ? "no report" : string.Join(" / ", got.Select(ReportText).ToArray()));
+                    // Motion off in the pad's settings: the converted pads' sensors rest.
+                    foreach (PadInfo p in two) engine.SetOptions(p.Id, new PadOptions { Motion = false });
+                    bool still = Until(delegate { got = reports(); return got.Count(r => Near(r, Motion.Still, 60)) >= 2 && !got.Any(r => Near(r, turn, 60)); }, 6000);
+                    Check("Motion off keeps the converted pads' sensors at rest", still, got == null ? "no report" : string.Join(" / ", got.Select(ReportText).ToArray()));
+                    foreach (PadInfo p in two) engine.SetOptions(p.Id, new PadOptions());
+
+                    // Pause: virtual pads go (nothing would stay hidden); Resume brings the setup back.
+                    engine.SetPaused(true);
+                    bool gone = Until(delegate { return engine.Snapshot.All(p => !p.Converted) && HidPaths("vid_054c&pid_05c5").Count == 0; }, 6000);
+                    engine.SetPaused(false);
+                    bool back = Until(delegate { return engine.Snapshot.Count(p => p.Converted) >= 2 && HidPaths("vid_054c&pid_05c5").Count > 0; }, 6000);
+                    Check("Pause removes the virtual pads, Resume brings them back", gone && back, "gone " + gone + ", back " + back);
+
+                    // A pad button combination fires its profile shortcut, also with the window in the background.
+                    uint fired = 0, combo = (1u << 5) | (1u << 11); // Home/PS + up
+                    engine.ComboPressed += delegate(uint c) { fired = c; };
+                    engine.SetCombos(new[] { combo });
+                    PadState hold = new PadState();
+                    hold.Buttons = 1u << 5;
+                    source.Submit(hold);
+                    Thread.Sleep(150);
+                    bool early = fired != 0;
+                    hold.Buttons = combo;
+                    source.Submit(hold);
+                    bool firedOk = Until(delegate { return fired == combo; }, 3000);
+                    source.Submit(new PadState());
+                    engine.CombosOff = true;
+                    fired = 0;
+                    Thread.Sleep(100);
+                    source.Submit(hold);
+                    Thread.Sleep(300);
+                    bool muted = fired == 0;
+                    source.Submit(new PadState());
+                    engine.CombosOff = false;
+                    engine.SetCombos(new uint[0]);
+                    Check("Holding a pad button combination fires its shortcut (not one button alone, not while recording)", firedOk && !early && muted, "fired " + firedOk + ", early " + early + ", muted " + muted);
+                    foreach (PadInfo p in two) engine.SetOptions(p.Id, new PadOptions());
+                    // Live motion for the settings window's motion test.
+                    float[] live = null;
+                    bool liveOk = Until(delegate
+                    {
+                        source.Submit(new PadState(), turn, 80); second.Submit(new PadState(), turn, 80);
+                        live = engine.LiveMotion(two[0].Id);
+                        return live != null && Math.Abs(live[0] - 1.705f) < 0.1f && Math.Abs(live[4] - 10.0f) < 0.3f;
+                    }, 3000);
+                    Check("Settings window can show the pad's live motion", liveOk, live == null ? "none" : live[0].ToString("0.000") + " " + live[4].ToString("0.00"));
+
+                    // Shortcut pressed twice: on, then back to the setup from before.
+                    engine.ApplyProfile(PadProfile.All(PadMode.Xbox), true);
+                    bool xOn = Until(delegate { return engine.Profile == PadProfile.XboxId && engine.Snapshot.Count(p => p.Converted && p.Mode == PadMode.Xbox) >= 2; }, 6000);
+                    engine.RevertProfile();
+                    bool backToBrawl = Until(delegate { return engine.Profile == PadProfile.BrawlhallaId && engine.UniqueIds
+                        && engine.Snapshot.Count(p => p.Converted && p.Mode == PadMode.Ps4) >= 2; }, 6000);
+                    engine.RevertProfile();
+                    bool allOff = Until(delegate { return engine.Profile == PadProfile.OriginalId && engine.Snapshot.All(p => !p.Converted); }, 6000);
+                    Check("Shortcut again turns its profile off: back to the setup before, else all original", xOn && backToBrawl && allOff,
+                        "on " + xOn + ", back " + backToBrawl + ", off " + allOff);
+                    engine.ApplyProfile(PadProfile.All(PadMode.Original));
+                    Check("All original: the converted pads go", Until(delegate { return engine.Snapshot.All(p => !p.Converted) && HidPaths("vid_054c&pid_05c5").Count == 0; }, 6000), "");
+                }
             }
             catch (Exception e) { Check("Unexpected error", false, e.ToString()); }
             finally
@@ -184,6 +338,86 @@ namespace PadSwitch
                 if (bus != null) bus.Dispose();
             }
             return Finish(output);
+        }
+
+
+        // ------------------------------------------------ reading a pad's HID reports directly
+        [DllImport("hid.dll")] private static extern void HidD_GetHidGuid(out Guid g);
+        [DllImport("setupapi.dll", SetLastError = true)] private static extern IntPtr SetupDiGetClassDevsW(ref Guid g, IntPtr e, IntPtr w, uint flags);
+        [DllImport("setupapi.dll", SetLastError = true)] private static extern bool SetupDiEnumDeviceInterfaces(IntPtr set, IntPtr dev, ref Guid g, uint index, ref IfData data);
+        [DllImport("setupapi.dll", SetLastError = true)] private static extern bool SetupDiGetDeviceInterfaceDetailW(IntPtr set, ref IfData data, IntPtr detail, int size, out int needed, IntPtr dev);
+        [DllImport("setupapi.dll")] private static extern bool SetupDiDestroyDeviceInfoList(IntPtr set);
+        [StructLayout(LayoutKind.Sequential)] private struct IfData { public int Size; public Guid Guid; public int Flags; public IntPtr Reserved; }
+
+        private static List<string> HidPaths(string match)
+        {
+            List<string> found = new List<string>();
+            Guid g;
+            HidD_GetHidGuid(out g);
+            IntPtr set = SetupDiGetClassDevsW(ref g, IntPtr.Zero, IntPtr.Zero, 0x12);
+            if (set == new IntPtr(-1)) return found;
+            try
+            {
+                IfData d = new IfData();
+                d.Size = Marshal.SizeOf(typeof(IfData));
+                for (uint i = 0; SetupDiEnumDeviceInterfaces(set, IntPtr.Zero, ref g, i, ref d); i++)
+                {
+                    int needed;
+                    SetupDiGetDeviceInterfaceDetailW(set, ref d, IntPtr.Zero, 0, out needed, IntPtr.Zero);
+                    if (needed <= 0) continue;
+                    IntPtr detail = Marshal.AllocHGlobal(needed);
+                    try
+                    {
+                        Marshal.WriteInt32(detail, 8);
+                        if (!SetupDiGetDeviceInterfaceDetailW(set, ref d, detail, needed, out needed, IntPtr.Zero)) continue;
+                        string path = Marshal.PtrToStringUni(IntPtr.Add(detail, 4));
+                        if (path.IndexOf(match, StringComparison.OrdinalIgnoreCase) >= 0) found.Add(path);
+                    }
+                    finally { Marshal.FreeHGlobal(detail); }
+                }
+            }
+            finally { SetupDiDestroyDeviceInfoList(set); }
+            return found;
+        }
+
+        // The newest input report the pad sent within the time, or null.
+        private static byte[] LatestReport(string path, int ms)
+        {
+            byte[] last = null;
+            try
+            {
+                using (FileStream f = new FileStream(new Microsoft.Win32.SafeHandles.SafeFileHandle(
+                    CreateFileW(path, 0xC0000000, 3, IntPtr.Zero, 3, 0x40000000, IntPtr.Zero), true), FileAccess.ReadWrite, 64, true))
+                {
+                    DateTime end = DateTime.UtcNow.AddMilliseconds(ms);
+                    while (DateTime.UtcNow < end)
+                    {
+                        byte[] buf = new byte[64];
+                        IAsyncResult r = f.BeginRead(buf, 0, 64, null, null);
+                        if (!r.AsyncWaitHandle.WaitOne(Math.Max(1, (int)(end - DateTime.UtcNow).TotalMilliseconds))) break;
+                        if (f.EndRead(r) >= 25 && buf[0] == 0x01) last = buf;
+                    }
+                }
+            }
+            catch (Exception) { }
+            return last;
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] private static extern IntPtr CreateFileW(string n, uint access, uint share, IntPtr sa, uint disp, uint flags, IntPtr t);
+
+        // HID report: id byte, then the DS4 report; motion at 13..24.
+        private static bool Near(byte[] r, Motion m, int tolerance)
+        {
+            short[] want = { m.GX, m.GY, m.GZ, m.AX, m.AY, m.AZ };
+            for (int i = 0; i < 6; i++) if (Math.Abs(BitConverter.ToInt16(r, 13 + i * 2) - want[i]) > tolerance) return false;
+            return true;
+        }
+
+        private static string ReportText(byte[] r)
+        {
+            StringBuilder b = new StringBuilder("motion");
+            for (int i = 0; i < 6; i++) b.Append(" " + BitConverter.ToInt16(r, 13 + i * 2));
+            return b.ToString();
         }
 
         // The language line must not wipe the saved modes or the hide option, and back.
@@ -240,13 +474,13 @@ namespace PadSwitch
                                 {
                                     toEnglish.PerformClick();
                                     Application.DoEvents();
-                                    bool switched = L.English != startEnglish && find(L.English ? "All Xbox" : "الكل Xbox") != null
+                                    bool switched = L.English != startEnglish && All(f).OfType<Button>().Any(b => b.Text.StartsWith(L.English ? "Profile:" : "البروفايل:"))
                                         && f.RightToLeft == (L.English ? RightToLeft.No : RightToLeft.Yes);
                                     Check("Window switches language and direction", switched, "");
                                     Button back = find(startEnglish ? "EN" : "AR");
                                     if (back != null) back.PerformClick();
                                     Application.DoEvents();
-                                    Check("Window switches back", L.English == startEnglish && find(startEnglish ? "All Xbox" : "الكل Xbox") != null, "");
+                                    Check("Window switches back", L.English == startEnglish && All(f).OfType<Button>().Any(b => b.Text.StartsWith(startEnglish ? "Profile:" : "البروفايل:")), "");
                                 }
                                 // Light and dark mode
                                 Color darkBack = f.BackColor;

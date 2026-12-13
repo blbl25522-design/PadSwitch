@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
@@ -10,14 +10,14 @@ using System.Threading;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("PadSwitch")]
-[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.2.0.0")]
 
 namespace PadSwitch
 {
     internal static class Theme
     {
         public static readonly Color Green = Color.FromArgb(46, 160, 92), Blue = Color.FromArgb(45, 105, 220);
-        public static Color Back, Card, Button, Text, Muted, Amber, Red, Active, ActiveText, Selected,
+        public static Color Back, Card, Header, Button, Text, Muted, Amber, Red, Active, ActiveText, Selected,
             PicBody, PicEdge, PicPart, PicInk, PicLit;
         public static bool Dark { get; private set; }
 
@@ -29,22 +29,32 @@ namespace PadSwitch
             Dark = dark;
             if (dark)
             {
-                Back = Color.FromArgb(24, 26, 32); Card = Color.FromArgb(37, 40, 49); Button = Color.FromArgb(56, 60, 72);
-                Text = Color.White; Muted = Color.FromArgb(175, 181, 194);
+                Back = Color.FromArgb(22, 24, 30); Card = Color.FromArgb(36, 39, 48); Header = Color.FromArgb(30, 33, 41);
+                Button = Color.FromArgb(54, 58, 70);
+                Text = Color.FromArgb(240, 242, 246); Muted = Color.FromArgb(160, 167, 182);
                 Amber = Color.FromArgb(235, 170, 60); Red = Color.FromArgb(235, 90, 90);
-                Active = Color.FromArgb(28, 78, 50); ActiveText = Color.FromArgb(120, 235, 160); Selected = Color.Gray;
-                PicBody = Color.FromArgb(66, 71, 86); PicEdge = Color.FromArgb(105, 112, 130);
+                Active = Color.FromArgb(26, 72, 47); ActiveText = Color.FromArgb(120, 235, 160); Selected = Color.FromArgb(110, 116, 130);
+                PicBody = Color.FromArgb(70, 75, 90); PicEdge = Color.FromArgb(108, 115, 134);
                 PicPart = Color.FromArgb(44, 47, 58); PicInk = Color.FromArgb(200, 205, 215); PicLit = Color.FromArgb(70, 220, 120);
             }
             else
             {
-                Back = Color.FromArgb(240, 242, 246); Card = Color.White; Button = Color.FromArgb(224, 228, 236);
+                Back = Color.FromArgb(238, 240, 245); Card = Color.White; Header = Color.FromArgb(250, 251, 253);
+                Button = Color.FromArgb(226, 230, 238);
                 Text = Color.FromArgb(28, 31, 38); Muted = Color.FromArgb(96, 103, 118);
                 Amber = Color.FromArgb(185, 115, 10); Red = Color.FromArgb(200, 45, 45);
-                Active = Color.FromArgb(214, 242, 224); ActiveText = Color.FromArgb(20, 125, 65); Selected = Color.FromArgb(150, 156, 170);
-                PicBody = Color.FromArgb(205, 210, 220); PicEdge = Color.FromArgb(140, 147, 162);
-                PicPart = Color.FromArgb(240, 242, 246); PicInk = Color.FromArgb(70, 76, 90); PicLit = Color.FromArgb(30, 175, 85);
+                Active = Color.FromArgb(214, 242, 224); ActiveText = Color.FromArgb(20, 125, 65); Selected = Color.FromArgb(140, 147, 162);
+                PicBody = Color.FromArgb(214, 218, 228); PicEdge = Color.FromArgb(140, 147, 162);
+                PicPart = Color.FromArgb(244, 245, 248); PicInk = Color.FromArgb(70, 76, 90); PicLit = Color.FromArgb(30, 175, 85);
             }
+        }
+
+        // Lighter (amount > 0) or darker (amount < 0).
+        public static Color Shade(Color c, float amount)
+        {
+            int t = amount > 0 ? 255 : 0;
+            float a = Math.Abs(amount);
+            return Color.FromArgb(c.A, (int)(c.R + (t - c.R) * a), (int)(c.G + (t - c.G) * a), (int)(c.B + (t - c.B) * a));
         }
 
         // A coloured button keeps white text in both themes.
@@ -66,16 +76,23 @@ namespace PadSwitch
 
         public static Button MakeButton(string text, int width)
         {
-            Button b = new Button();
+            Button b = new RoundButton();
             b.Text = text;
             b.Size = new Size(width, 38);
-            b.FlatStyle = FlatStyle.Flat;
-            b.FlatAppearance.BorderSize = 0;
             b.BackColor = Button;
             b.ForeColor = Text;
-            b.Cursor = Cursors.Hand;
             b.Margin = new Padding(4);
             return b;
+        }
+
+        // A disabled check box draws its text in the system's dark grey, unreadable on the dark
+        // theme; a locked one keeps a readable muted colour and just ignores clicks.
+        public static void Lock(CheckBox c, bool locked)
+        {
+            c.AutoCheck = !locked;
+            c.ForeColor = locked ? Muted : Text;
+            c.Cursor = locked ? Cursors.No : Cursors.Default;
+            c.TabStop = !locked;
         }
 
         public static Label MakeLabel(float size, Color color)
@@ -87,33 +104,161 @@ namespace PadSwitch
             l.TextAlign = ContentAlignment.MiddleLeft; // mirrored to the right in RTL
             l.Font = new Font("Segoe UI", size);
             l.ForeColor = color;
+            l.BackColor = Color.Transparent;
             return l;
+        }
+
+        public static System.Drawing.Drawing2D.GraphicsPath Rounded(RectangleF r, float radius)
+        {
+            System.Drawing.Drawing2D.GraphicsPath p = new System.Drawing.Drawing2D.GraphicsPath();
+            float d = Math.Min(radius * 2, Math.Min(r.Width, r.Height));
+            if (d <= 0) { p.AddRectangle(r); return p; }
+            p.AddArc(r.X, r.Y, d, d, 180, 90);
+            p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            p.CloseFigure();
+            return p;
+        }
+    }
+
+    // A flat button with rounded corners and a hover shade.
+    internal sealed class RoundButton : Button
+    {
+        private bool hover, down;
+
+        public RoundButton()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer
+                | ControlStyles.SupportsTransparentBackColor | ControlStyles.ResizeRedraw, true);
+            FlatStyle = FlatStyle.Flat;
+            FlatAppearance.BorderSize = 0;
+            Cursor = Cursors.Hand;
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { hover = down = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnMouseDown(MouseEventArgs e) { down = true; Invalidate(); base.OnMouseDown(e); }
+        protected override void OnMouseUp(MouseEventArgs e) { down = false; Invalidate(); base.OnMouseUp(e); }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            if (Parent != null)
+            {
+                System.Drawing.Drawing2D.GraphicsState st = g.Save();
+                g.TranslateTransform(-Left, -Top);
+                using (PaintEventArgs pe = new PaintEventArgs(g, new Rectangle(Left, Top, Width, Height))) InvokePaintBackground(Parent, pe);
+                g.Restore(st);
+            }
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            Color fill = !Enabled ? BackColor : down ? Theme.Shade(BackColor, Theme.Dark ? 0.18f : -0.14f)
+                : hover ? Theme.Shade(BackColor, Theme.Dark ? 0.10f : -0.07f) : BackColor;
+            using (System.Drawing.Drawing2D.GraphicsPath path = Theme.Rounded(new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f), 8))
+            using (SolidBrush b = new SolidBrush(fill))
+                g.FillPath(b, path);
+            TextFormatFlags flags = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis;
+            if (RightToLeft == RightToLeft.Yes) flags |= TextFormatFlags.RightToLeft;
+            TextRenderer.DrawText(g, Text, Font, new Rectangle(4, 0, Width - 8, Height), Enabled ? ForeColor : Theme.Muted, flags);
+            if (Focused && ShowFocusCues)
+                using (Pen p = new Pen(Theme.Shade(BackColor, Theme.Dark ? 0.35f : -0.3f), 1.5f))
+                using (System.Drawing.Drawing2D.GraphicsPath path = Theme.Rounded(new RectangleF(1.5f, 1.5f, Width - 3f, Height - 3f), 7))
+                    g.DrawPath(p, path);
+        }
+    }
+
+    // One line of text that ends with "…" when it does not fit.
+    internal sealed class LineLabel : Label
+    {
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            TextFormatFlags f = TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.Bottom | TextFormatFlags.NoPrefix;
+            if (RightToLeft == RightToLeft.Yes) f |= TextFormatFlags.Right | TextFormatFlags.RightToLeft;
+            TextRenderer.DrawText(e.Graphics, Text, Font, new Rectangle(0, 0, Width, Height - 2), ForeColor, f);
+        }
+    }
+
+    // A small battery drawing with the level, and the text beside it.
+    internal sealed class BatteryGauge : Control
+    {
+        private int level = -1;
+        private Color tint;
+        private string label = "";
+
+        public BatteryGauge()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer
+                | ControlStyles.SupportsTransparentBackColor | ControlStyles.ResizeRedraw, true);
+            BackColor = Color.Transparent;
+            Font = new Font("Segoe UI Semibold", 10.5f);
+        }
+
+        public string Label_ { get { return label; } }
+
+        public void Set(int percent, string text, Color color)
+        {
+            if (percent == level && text == label && color == tint) return;
+            level = percent; label = text; tint = color;
+            Invalidate();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            bool rtl = RightToLeft == RightToLeft.Yes;
+            float w = 30, h = 15, y = (Height - h) / 2f;
+            float x = rtl ? Width - w - 6 : 2;
+            RectangleF shell = new RectangleF(x, y, w, h);
+            using (Pen p = new Pen(level >= 0 ? tint : Theme.Muted, 1.6f))
+            using (System.Drawing.Drawing2D.GraphicsPath path = Theme.Rounded(shell, 3.5f))
+                g.DrawPath(p, path);
+            using (SolidBrush cap = new SolidBrush(level >= 0 ? tint : Theme.Muted))
+                g.FillRectangle(cap, rtl ? x - 3 : x + w, y + h / 2 - 3, 3, 6);
+            if (level >= 0)
+            {
+                float fillW = Math.Max(2, (w - 5) * Math.Min(100, level) / 100f);
+                RectangleF bar = new RectangleF(rtl ? x + w - 2.5f - fillW : x + 2.5f, y + 2.5f, fillW, h - 5);
+                using (SolidBrush b = new SolidBrush(tint))
+                using (System.Drawing.Drawing2D.GraphicsPath path = Theme.Rounded(bar, 1.5f))
+                    g.FillPath(b, path);
+            }
+            TextFormatFlags flags = TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis;
+            if (rtl) flags |= TextFormatFlags.RightToLeft | TextFormatFlags.Right;
+            Rectangle text = rtl ? new Rectangle(0, 0, (int)x - 8, Height) : new Rectangle((int)(x + w + 10), 0, Width - (int)(x + w + 10), Height);
+            TextRenderer.DrawText(g, label, Font, text, level >= 0 ? tint : Theme.Muted, flags);
         }
     }
 
     internal sealed class PadCard : TableLayoutPanel
     {
-        private readonly Label title = Theme.MakeLabel(11.5f, Theme.Text), detail = Theme.MakeLabel(9f, Theme.Muted);
-        private readonly Label battery = Theme.MakeLabel(11f, Theme.Text);
+        private readonly Label title = new LineLabel(), detail = Theme.MakeLabel(9.5f, Theme.Muted);
+        private readonly BatteryGauge battery = new BatteryGauge();
         private readonly Button[] choices = new Button[3];
-        private readonly Button calibrate = Theme.MakeButton(L.T("معايرة", "Calibrate"), 130);
-        private readonly Button remap = Theme.MakeButton(L.T("الأزرار", "Buttons"), 82);
+        private readonly Button calibrate = Theme.MakeButton(L.T("معايرة", "Calibrate"), 128);
+        private readonly Button remap = Theme.MakeButton(L.T("الأزرار", "Buttons"), 84);
         private readonly PadPicture picture = new PadPicture();
-        private readonly Button settings = Theme.MakeButton(L.T("إعدادات", "Settings"), 82);
+        private readonly Button settings = Theme.MakeButton(L.T("إعدادات", "Settings"), 84);
         private PadOptions currentOptions;
-        private bool hasLight, playStation;
+        private bool hasLight, hasMotion, playStation;
         private bool calibrated;
         private Remap currentRemap;
         private string padName = "";
+        private PadShape shape;
+        private int lightColor = PadOptions.DefaultColor;
+        private Color accent = Color.Empty;
 
         // Lights the card green while any button on the pad is held, and a moment after,
         // so a quick press is easy to spot.
         private long activeUntil;
         private bool active;
 
-        public void SetLive(int type, PadState s)
+        public PadShape Shape { get { return shape; } }
+        public bool Paused;
+
+        public void SetLive(PadState s)
         {
-            picture.SetPad(type, s);
+            picture.SetPad(shape, s, lightColor);
             SetActive((s.Buttons != 0) || s.LT > 9830 || s.RT > 9830);
         }
 
@@ -124,45 +269,56 @@ namespace PadSwitch
             bool on = held || now < activeUntil;
             if (on == active) return;
             active = on;
-            BackColor = on ? Theme.Active : Theme.Card;
             title.ForeColor = on ? Theme.ActiveText : Theme.Text;
+            Invalidate(true);
         }
 
         public PadCard(Engine engine, uint id)
         {
             RightToLeft = L.English ? RightToLeft.No : RightToLeft.Yes;
-            BackColor = Theme.Card;
-            Size = new Size(1240, 96);
-            Margin = new Padding(6);
-            Padding = new Padding(10, 8, 10, 8);
+            DoubleBuffered = true;
+            SetStyle(ControlStyles.ResizeRedraw | ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint, true);
+            BackColor = Theme.Back;
+            Size = new Size(1240, 104);
+            Margin = new Padding(6, 5, 6, 5);
+            Padding = new Padding(14, 8, 12, 8);
             ColumnCount = 4;
             RowCount = 2;
-            ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 118));
+            ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 156));
             ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 165));
-            ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 660));
-            RowStyles.Add(new RowStyle(SizeType.Percent, 55));
-            RowStyles.Add(new RowStyle(SizeType.Percent, 45));
+            ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 150));
+            ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 664));
+            RowStyles.Add(new RowStyle(SizeType.Absolute, 42)); // one line: a long name ends with "…"
+            RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            title.Font = new Font("Segoe UI Semibold", 12f);
+            title.Dock = DockStyle.Fill;
+            title.BackColor = Color.Transparent;
+            title.ForeColor = Theme.Text;
+            detail.TextAlign = ContentAlignment.TopLeft;
+            detail.Padding = new Padding(0, 4, 0, 0);
             picture.Dock = DockStyle.Fill;
             Controls.Add(picture, 0, 0);
             SetRowSpan(picture, 2);
             Controls.Add(title, 1, 0);
             Controls.Add(detail, 1, 1);
+            battery.Dock = DockStyle.Fill;
             Controls.Add(battery, 2, 0);
             SetRowSpan(battery, 2);
             FlowLayoutPanel buttons = new FlowLayoutPanel();
             buttons.Dock = DockStyle.Fill;
             buttons.WrapContents = false;
-            buttons.Padding = new Padding(0, 14, 0, 0);
+            buttons.BackColor = Color.Transparent;
+            buttons.Padding = new Padding(0, 16, 0, 0);
             string[] names = { L.T("الأصلية", "Original"), "Xbox", "PS4" };
             for (int i = 0; i < 3; i++)
             {
                 PadMode mode = (PadMode)i;
-                choices[i] = Theme.MakeButton(names[i], 76);
+                choices[i] = Theme.MakeButton(names[i], 78);
+                choices[i].Margin = new Padding(i == 0 ? 4 : 1, 4, i == 2 ? 10 : 1, 4);
                 choices[i].Click += delegate { engine.SetMode(id, mode); };
                 buttons.Controls.Add(choices[i]);
             }
-            Button find = Theme.MakeButton(L.T("اهتزاز", "Rumble"), 72);
+            Button find = Theme.MakeButton(L.T("اهتزاز", "Rumble"), 74);
             find.Click += delegate { engine.Identify(id); };
             buttons.Controls.Add(find);
             calibrate.Click += delegate
@@ -183,12 +339,42 @@ namespace PadSwitch
             buttons.Controls.Add(remap);
             settings.Click += delegate
             {
-                using (PadOptionsDialog d = new PadOptionsDialog(engine, id, padName, currentOptions, hasLight, playStation))
+                using (PadOptionsDialog d = new PadOptionsDialog(engine, id, padName, currentOptions, hasLight, playStation, hasMotion))
                     if (d.ShowDialog(FindForm()) == DialogResult.OK) engine.SetOptions(id, d.Result);
             };
             buttons.Controls.Add(settings);
             Controls.Add(buttons, 3, 0);
             SetRowSpan(buttons, 2);
+        }
+
+        // Rounded card, and a coloured edge on the reading side for the chosen type.
+        protected override void OnPaintBackground(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.Clear(Theme.Back);
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            RectangleF r = new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f);
+            using (System.Drawing.Drawing2D.GraphicsPath path = Theme.Rounded(r, 12))
+            using (SolidBrush b = new SolidBrush(active ? Theme.Active : Theme.Card))
+            {
+                g.FillPath(b, path);
+                if (accent != Color.Empty)
+                {
+                    GraphicsState_ saved = new GraphicsState_(g);
+                    g.SetClip(path);
+                    using (SolidBrush a = new SolidBrush(accent))
+                        g.FillRectangle(a, RightToLeft == RightToLeft.Yes ? Width - 5 : 0, 0, 5, Height);
+                    saved.Restore();
+                }
+            }
+        }
+
+        private sealed class GraphicsState_
+        {
+            private readonly Graphics g;
+            private readonly System.Drawing.Drawing2D.GraphicsState s;
+            public GraphicsState_(Graphics g) { this.g = g; s = g.Save(); }
+            public void Restore() { g.Restore(s); }
         }
 
         public static string BatteryText(PadInfo p)
@@ -203,39 +389,47 @@ namespace PadSwitch
         public void Show(PadInfo p, int number)
         {
             string[] types = { L.T("يد", "Pad"), L.T("يد", "Pad"), "Xbox 360", "Xbox One/Series", "PS3", "PS4", "PS5", "Switch Pro" };
-            string type = p.Type >= 0 && p.Type < types.Length ? types[p.Type] : L.T("يد", "Pad");
-            title.Text = number + (L.English ? ". " : ".‏ ") + p.Name; // RLM keeps the number on the right in Arabic
+            string known = KnownPads.NameOf(p.Vendor, p.Product);
+            string type = known ?? (p.Type >= 0 && p.Type < types.Length ? types[p.Type] : L.T("يد", "Pad"));
+            title.Text = number + (L.English ? ".  " : ".‏  ") + p.Name; // RLM keeps the number on the right in Arabic
             string state = !p.CanConvert ? L.T("لا يمكن تحويلها", "Cannot be converted")
                 : p.Converted ? L.T("تظهر أيضًا كيد ", "Also shows as ") + (p.Mode == PadMode.Xbox ? "Xbox" : "PS4")
                 : p.Mode != PadMode.Original ? L.T("من هذا النوع أصلًا", "Already this type") : L.T("دون تحويل", "Not converted");
             string what = p.Calibrated && p.Remap != null ? L.T("مصحَّحة ومعيَّنة", "Calibrated and remapped") : p.Calibrated ? L.T("مصحَّحة", "Calibrated") : L.T("أزرارها معيَّنة", "Buttons remapped");
             if (p.Calibrated || p.Remap != null)
                 state = p.Converted ? what + L.T(" كيد ", " as ") + (p.Mode == PadMode.Xbox ? "Xbox" : "PS4") : what + L.T("، اختر Xbox أو PS4", ", pick Xbox or PS4");
+            if (p.Converted && p.Mode == PadMode.Ps4 && p.HasMotion && (p.Options == null || p.Options.Motion))
+                state += L.T(" · الحركة (Gyro) تعمل", " · motion (gyro) on");
             currentRemap = p.Remap;
             currentOptions = p.Options;
             hasLight = p.HasLight;
+            hasMotion = p.HasMotion;
             bool changed = p.Options != null && !p.Options.IsDefault;
             Theme.Fill(settings, changed ? Theme.Blue : Theme.Button);
+            shape = KnownPads.ShapeOf(p.Vendor, p.Product, p.Type, p.Name);
             playStation = p.Type == 4 || p.Type == 5 || p.Type == 6;
+            lightColor = p.Options != null && p.Options.Light >= 0 ? (p.Options.Light == 0 ? 0x303030 : p.Options.Color) : PadOptions.DefaultColor;
             padName = p.Name;
             remap.Enabled = p.CanConvert;
             Theme.Fill(remap, p.Remap != null ? Theme.Blue : Theme.Button);
-            detail.Text = type + " · " + (p.Note.Length > 0 ? p.Note : state);
+            if (Paused && p.Mode != PadMode.Original) state = L.T("متوقف مؤقتًا، اختيارك محفوظ: ", "Paused, your choice is kept: ") + (p.Mode == PadMode.Xbox ? "Xbox" : "PS4");
+            detail.Text = type + "  ·  " + (p.Note.Length > 0 ? p.Note : state);
             detail.ForeColor = p.Note.Length > 0 ? Theme.Amber : Theme.Muted;
             calibrated = p.Calibrated;
             calibrate.Text = p.Calibrated ? L.T("إلغاء المعايرة", "Clear calibration") : L.T("معايرة", "Calibrate");
             calibrate.Enabled = p.CanConvert;
-            battery.Text = L.T("البطارية: ", "Battery: ") + BatteryText(p);
-            battery.ForeColor = p.Battery < 0 ? Theme.Muted : p.Battery <= 20 ? Theme.Red : p.Battery <= 45 ? Theme.Amber : Theme.Green;
+            battery.Set(p.Battery, BatteryText(p), p.Battery < 0 ? Theme.Muted : p.Battery <= 20 ? Theme.Red : p.Battery <= 45 ? Theme.Amber : Theme.Green);
             for (int i = 0; i < 3; i++)
             {
                 bool on = (int)p.Mode == i;
                 Theme.Fill(choices[i], !on ? Theme.Button : i == 1 ? Theme.Green : i == 2 ? Theme.Blue : Theme.Selected);
                 choices[i].Enabled = i == 0 || p.CanConvert;
             }
+            Color edge = p.Mode == PadMode.Xbox ? Theme.Green : p.Mode == PadMode.Ps4 ? Theme.Blue : Color.Empty;
+            if (edge != accent) { accent = edge; Invalidate(); }
             // Disabled buttons fade into the card so they do not look clickable.
             foreach (Button b in new[] { choices[1], choices[2], calibrate, remap })
-                if (!b.Enabled) b.BackColor = Theme.Back;
+                if (!b.Enabled) b.BackColor = Theme.Card;
         }
     }
 
@@ -247,6 +441,15 @@ namespace PadSwitch
         private readonly Dictionary<uint, PadCard> cards = new Dictionary<uint, PadCard>();
         private readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
         private bool hideOn;
+        private CheckBox hideBox;
+        private Button profileButton;
+        private List<PadProfile> profiles = ProfileStore.Load();
+        private string shownProfile;
+        private Button pauseButton;
+        private bool shownPaused;
+        private List<ProfileShortcut> shortcuts = ShortcutStore.Load();
+        private string shortcutProblem = "";
+        private readonly Dictionary<int, string> hotkeys = new Dictionary<int, string>();
 
         public MainForm()
         {
@@ -265,6 +468,14 @@ namespace PadSwitch
             hideOn = HidHide.Installed && SettingsStore.LoadHide();
             BuildUi();
             engine.SetHide(hideOn);
+            engine.ComboPressed += delegate(uint combo)
+            {
+                ProfileShortcut sc = shortcuts.FirstOrDefault(x => x.Combo == combo);
+                if (sc != null && IsHandleCreated) BeginInvoke((Action)delegate { UseProfileById(sc.Id); });
+            };
+            engine.SetCombos(shortcuts.Select(x => x.Combo));
+            HandleCreated += delegate { RegisterShortcuts(); };
+            FormClosing += delegate { UnregisterShortcuts(); };
             timer.Interval = 50;
             timer.Tick += delegate { RefreshPads(); };
             Shown += delegate { if (sample == null) { engine.Start(); timer.Start(); } RefreshPads(); };
@@ -335,14 +546,36 @@ namespace PadSwitch
 
             FlowLayoutPanel top = new FlowLayoutPanel();
             top.Dock = DockStyle.Top;
-            top.Height = 58;
+            top.Height = 62;
             top.AutoSize = true; // wraps to a second row when the window is narrow
             top.AutoSizeMode = AutoSizeMode.GrowAndShrink;
-            top.MinimumSize = new Size(0, 58);
-            top.Padding = new Padding(8, 6, 8, 4);
-            AddAll(top, L.T("الكل Xbox", "All Xbox"), PadMode.Xbox);
-            AddAll(top, L.T("الكل PS4", "All PS4"), PadMode.Ps4);
-            AddAll(top, L.T("إيقاف التحويل", "Stop converting"), PadMode.Original);
+            top.MinimumSize = new Size(0, 62);
+            top.Padding = new Padding(12, 8, 12, 6);
+            top.BackColor = Theme.Header;
+            PictureBox logo = new PictureBox();
+            logo.Size = new Size(30, 30);
+            logo.Margin = new Padding(2, 8, 6, 4);
+            logo.SizeMode = PictureBoxSizeMode.Zoom;
+            try { logo.Image = new Icon(Icon, 32, 32).ToBitmap(); } catch (Exception) { }
+            top.Controls.Add(logo);
+            Label name = new Label();
+            name.Text = "PadSwitch";
+            name.AutoSize = true;
+            name.Font = new Font("Segoe UI Semibold", 14f);
+            name.ForeColor = Theme.Text;
+            name.Margin = new Padding(0, 9, 18, 4);
+            top.Controls.Add(name);
+            profileButton = Theme.MakeButton("", 270);
+            profileButton.Margin = new Padding(4, 6, 8, 4);
+            Theme.Fill(profileButton, Theme.Blue);
+            profileButton.Click += delegate { ShowProfileMenu(); };
+            top.Controls.Add(profileButton);
+            shownProfile = null;
+            pauseButton = Theme.MakeButton("", 128);
+            pauseButton.Margin = new Padding(0, 6, 10, 4);
+            pauseButton.Click += delegate { engine.SetPaused(!engine.Paused); ShowPaused(!engine.Paused, true); };
+            top.Controls.Add(pauseButton);
+            ShowPaused(engine.Paused, true);
             bool hidHide = HidHide.Installed;
             CheckBox hide = new CheckBox();
             hide.Text = L.T("إخفاء الأيدي الأصلية المحوَّلة عن الألعاب", "Hide converted original pads from games")
@@ -350,6 +583,7 @@ namespace PadSwitch
             hide.AutoSize = true;
             hide.Margin = new Padding(12, 12, 4, 4);
             hide.Checked = hideOn && hidHide;
+            hideBox = hide;
             hide.CheckedChanged += delegate
             {
                 // Hiding is done by the HidHide driver; without it, explain and offer the download.
@@ -409,29 +643,304 @@ namespace PadSwitch
             status.Height = 44;
             status.Padding = new Padding(12, 0, 12, 0);
 
+            status.BackColor = Theme.Header;
+            Panel line = new Panel();
+            line.Dock = DockStyle.Top;
+            line.Height = 1;
+            line.BackColor = Theme.Dark ? Color.FromArgb(48, 52, 63) : Color.FromArgb(220, 224, 232);
             Controls.Add(list);
             Controls.Add(empty);
+            Controls.Add(line);
             Controls.Add(top);
             Controls.Add(status);
             ResumeLayout(true);
         }
 
-        private void AddAll(Control parent, string text, PadMode mode)
+        // ---------------------------------------------------------------- pause
+        private void ShowPaused(bool paused, bool force)
         {
-            Button b = Theme.MakeButton(text, 125);
-            b.Click += delegate { engine.SetAll(mode); };
-            parent.Controls.Add(b);
+            if (pauseButton == null || (!force && paused == shownPaused)) return;
+            shownPaused = paused;
+            pauseButton.Text = paused ? "▶  " + L.T("تشغيل", "Resume") : "⏸  " + L.T("إيقاف", "Pause");
+            Theme.Fill(pauseButton, paused ? Theme.Green : Theme.Button);
+        }
+
+        // ---------------------------------------------------------------- shortcuts
+        [DllImport("user32.dll", SetLastError = true)] private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint modifiers, uint vk);
+        [DllImport("user32.dll")] private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
+
+        private void UnregisterShortcuts()
+        {
+            if (!IsHandleCreated) return;
+            foreach (int id in hotkeys.Keys) UnregisterHotKey(Handle, id);
+            hotkeys.Clear();
+        }
+
+        // Keyboard shortcuts are system-wide, so they work while a game has the focus.
+        private void RegisterShortcuts()
+        {
+            UnregisterShortcuts();
+            shortcutProblem = "";
+            if (!IsHandleCreated) return;
+            int next = 1;
+            foreach (ProfileShortcut sc in shortcuts.Where(x => x.Key != Keys.None))
+            {
+                uint mods = 0x4000; // no repeat while held
+                if ((sc.Key & Keys.Alt) != 0) mods |= 1;
+                if ((sc.Key & Keys.Control) != 0) mods |= 2;
+                if ((sc.Key & Keys.Shift) != 0) mods |= 4;
+                if (RegisterHotKey(Handle, next, mods, (uint)(sc.Key & Keys.KeyCode))) hotkeys[next++] = sc.Id;
+                else shortcutProblem = L.T("الاختصار ", "The shortcut ") + ProfileShortcut.KeyText(sc.Key)
+                    + L.T(" مستخدم في برنامج آخر؛ اختر غيره.", " is taken by another program; pick another.");
+            }
+            engine.SetCombos(shortcuts.Select(x => x.Combo));
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == 0x0312) // WM_HOTKEY
+            {
+                string id;
+                if (hotkeys.TryGetValue(m.WParam.ToInt32(), out id))
+                {
+                    if (UseProfileById(id)) System.Media.SystemSounds.Asterisk.Play();
+                    else System.Media.SystemSounds.Hand.Play();
+                }
+                return;
+            }
+            base.WndProc(ref m);
+        }
+
+        // First press turns the profile on; pressing it again while it is on goes back to the
+        // setup from before (hiding included). Returns true when it turned the profile on.
+        private bool? hideBeforeShortcut;
+
+        private bool UseProfileById(string id)
+        {
+            PadProfile pr = PadProfile.BuiltIns().Concat(profiles).FirstOrDefault(x => x.Id == id);
+            if (pr == null) return false;
+            if (engine.Paused) { engine.SetPaused(false); ShowPaused(false, true); }
+            else if (engine.Profile == id)
+            {
+                engine.RevertProfile();
+                if (hideBeforeShortcut.HasValue && hideBox.Checked != hideBeforeShortcut.Value) hideBox.Checked = hideBeforeShortcut.Value;
+                hideBeforeShortcut = null;
+                shownProfile = null;
+                return false;
+            }
+            if (!hideBeforeShortcut.HasValue) hideBeforeShortcut = hideOn;
+            UseProfile(pr, true);
+            return true;
+        }
+
+        private string ShortcutText(string id)
+        {
+            ProfileShortcut sc = shortcuts.FirstOrDefault(x => x.Id == id);
+            if (sc == null) return "";
+            List<string> parts = new List<string>();
+            if (sc.Key != Keys.None) parts.Add(ProfileShortcut.KeyText(sc.Key));
+            if (sc.Combo != 0) parts.Add(ProfileShortcut.ComboText(sc.Combo));
+            return string.Join("  |  ", parts.ToArray());
+        }
+
+        private void EditShortcuts()
+        {
+            using (ShortcutsDialog d = new ShortcutsDialog(engine, profiles, shortcuts))
+            {
+                if (d.ShowDialog(this) != DialogResult.OK) return;
+                shortcuts = d.Result;
+                try { ShortcutStore.Save(shortcuts); }
+                catch (Exception e) { shortcutProblem = L.T("تعذر حفظ الاختصارات: ", "Could not save the shortcuts: ") + e.Message; }
+                RegisterShortcuts();
+            }
+        }
+
+        // ---------------------------------------------------------------- profiles
+        private string ProfileTitle(string id)
+        {
+            if (string.IsNullOrEmpty(id)) return L.T("مخصص", "Custom");
+            if (id.StartsWith("*")) return PadProfile.Title(id);
+            PadProfile mine = profiles.FirstOrDefault(x => x.Id == id);
+            return mine != null ? mine.Name : L.T("مخصص", "Custom");
+        }
+
+        private void ShowProfile(string id)
+        {
+            if (id == shownProfile || profileButton == null) return;
+            shownProfile = id;
+            profileButton.Text = L.T("البروفايل: ", "Profile: ") + ProfileTitle(id) + "  ▾";
+        }
+
+        private void UseProfile(PadProfile pr) { hideBeforeShortcut = null; UseProfile(pr, false); }
+
+        private void UseProfile(PadProfile pr, bool fromShortcut)
+        {
+            if (pr.Hide && !hideOn)
+            {
+                if (HidHide.Installed) hideBox.Checked = true; // turns hiding on
+                else if (AskDownload()) OpenDownloadPage();
+            }
+            engine.ApplyProfile(pr, fromShortcut);
+            ShowProfile(pr.Id);
+        }
+
+        private void ShowProfileMenu()
+        {
+            ContextMenuStrip menu = new ContextMenuStrip();
+            menu.Renderer = new MenuLook();
+            menu.RightToLeft = RightToLeft;
+            menu.Font = new Font("Segoe UI", 10.5f);
+            menu.ShowCheckMargin = true;
+            menu.ShowImageMargin = false;
+            string current = engine.Profile;
+            Action<string> heading = text =>
+            {
+                ToolStripLabel h = new ToolStripLabel(text);
+                h.Font = new Font("Segoe UI Semibold", 9f);
+                h.ForeColor = Theme.Muted;
+                h.Margin = new Padding(8, 6, 8, 2);
+                menu.Items.Add(h);
+            };
+            heading(L.T("بروفايلات جاهزة", "Ready-made profiles"));
+            foreach (PadProfile pr in PadProfile.BuiltIns())
+            {
+                PadProfile chosen = pr;
+                ToolStripMenuItem item = new ToolStripMenuItem(pr.Name);
+                item.Checked = current == pr.Id;
+                item.ShortcutKeyDisplayString = ShortcutText(pr.Id);
+                item.Click += delegate { UseProfile(chosen); };
+                if (pr.Id == PadProfile.BrawlhallaId)
+                    item.ToolTipText = L.T("كل يد تصبح PS4 بمعرّف خاص بها وتُخفى الأصلية، فتعمل حتى 8 أيادٍ في Brawlhalla.",
+                        "Every pad becomes a PS4 pad with its own id and the originals are hidden, so up to 8 pads work in Brawlhalla.");
+                menu.Items.Add(item);
+            }
+            menu.Items.Add(new ToolStripSeparator());
+            heading(L.T("بروفايلاتك", "Your profiles"));
+            if (profiles.Count == 0)
+            {
+                ToolStripMenuItem none = new ToolStripMenuItem(L.T("لا يوجد بعد", "None yet"));
+                none.Enabled = false;
+                menu.Items.Add(none);
+            }
+            foreach (PadProfile pr in profiles)
+            {
+                PadProfile chosen = pr;
+                ToolStripMenuItem item = new ToolStripMenuItem(pr.Name);
+                item.Checked = current == pr.Id;
+                item.ShortcutKeyDisplayString = ShortcutText(pr.Id);
+                item.Click += delegate { UseProfile(chosen); };
+                menu.Items.Add(item);
+            }
+            menu.Items.Add(new ToolStripSeparator());
+            ToolStripMenuItem add = new ToolStripMenuItem(L.T("＋ بروفايل جديد من الإعداد الحالي…", "＋ New profile from the current setup…"));
+            add.Click += delegate { EditProfile(null); };
+            menu.Items.Add(add);
+            ToolStripMenuItem keys = new ToolStripMenuItem(L.T("⌨  اختصارات البروفايلات (كيبورد أو يد)…", "⌨  Profile shortcuts (keyboard or pad)…"));
+            keys.Click += delegate { EditShortcuts(); };
+            menu.Items.Add(keys);
+            PadProfile active = profiles.FirstOrDefault(x => x.Id == current);
+            if (active != null)
+            {
+                ToolStripMenuItem edit = new ToolStripMenuItem(L.T("تعديل «", "Edit “") + active.Name + L.T("»…", "”…"));
+                edit.Click += delegate { EditProfile(active); };
+                menu.Items.Add(edit);
+                ToolStripMenuItem remove = new ToolStripMenuItem(L.T("حذف «", "Delete “") + active.Name + L.T("»", "”"));
+                remove.ForeColor = Theme.Red;
+                remove.Click += delegate
+                {
+                    if (MessageBox.Show(this, L.T("حذف البروفايل «", "Delete the profile “") + active.Name + L.T("»؟ أنواع الأيادي الحالية تبقى كما هي.", "”? The pads keep their current types."),
+                        "PadSwitch", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2,
+                        L.English ? (MessageBoxOptions)0 : MessageBoxOptions.RtlReading | MessageBoxOptions.RightAlign) != DialogResult.Yes) return;
+                    profiles.Remove(active);
+                    SaveProfiles();
+                    if (shortcuts.RemoveAll(x => x.Id == active.Id) > 0)
+                    {
+                        try { ShortcutStore.Save(shortcuts); } catch (Exception) { }
+                        RegisterShortcuts();
+                    }
+                    engine.ForgetProfile();
+                };
+                menu.Items.Add(remove);
+            }
+            menu.Closed += delegate { BeginInvoke((Action)menu.Dispose); };
+            Point at = RightToLeft == RightToLeft.Yes ? new Point(profileButton.Width, profileButton.Height) : new Point(0, profileButton.Height);
+            menu.Show(profileButton, at, RightToLeft == RightToLeft.Yes ? ToolStripDropDownDirection.BelowLeft : ToolStripDropDownDirection.BelowRight);
+        }
+
+        private void SaveProfiles()
+        {
+            try { ProfileStore.Save(profiles); }
+            catch (Exception e) { status.ForeColor = Theme.Red; status.Text = L.T("تعذر حفظ البروفايلات: ", "Could not save the profiles: ") + e.Message; }
+        }
+
+        private void EditProfile(PadProfile old)
+        {
+            using (ProfileDialog d = new ProfileDialog(old, engine.Snapshot, profiles))
+            {
+                if (d.ShowDialog(this) != DialogResult.OK) return;
+                if (old != null)
+                {
+                    profiles[profiles.IndexOf(old)] = d.Result;
+                    foreach (ProfileShortcut sc in shortcuts.Where(x => x.Id == old.Id)) sc.Id = d.Result.Id;
+                    try { ShortcutStore.Save(shortcuts); } catch (Exception) { }
+                }
+                else
+                {
+                    profiles.RemoveAll(x => string.Equals(x.Id, d.Result.Id, StringComparison.OrdinalIgnoreCase));
+                    profiles.Add(d.Result);
+                }
+                SaveProfiles();
+                UseProfile(d.Result);
+            }
+        }
+
+        // Menu colours that follow the light / dark theme.
+        private sealed class MenuLook : ToolStripProfessionalRenderer
+        {
+            protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e)
+            {
+                using (SolidBrush b = new SolidBrush(Theme.Card)) e.Graphics.FillRectangle(b, e.AffectedBounds);
+            }
+            protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e)
+            {
+                using (Pen p = new Pen(Theme.Button)) e.Graphics.DrawRectangle(p, 0, 0, e.AffectedBounds.Width - 1, e.AffectedBounds.Height - 1);
+            }
+            protected override void OnRenderImageMargin(ToolStripRenderEventArgs e)
+            {
+                using (SolidBrush b = new SolidBrush(Theme.Card)) e.Graphics.FillRectangle(b, e.AffectedBounds);
+            }
+            protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)
+            {
+                Rectangle r = new Rectangle(3, 1, e.Item.Width - 6, e.Item.Height - 2);
+                using (SolidBrush b = new SolidBrush(e.Item.Selected && e.Item.Enabled ? Theme.Button : Theme.Card)) e.Graphics.FillRectangle(b, r);
+            }
+            protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
+            {
+                if (!(e.Item is ToolStripLabel) && e.Item.ForeColor != Theme.Red) e.TextColor = e.Item.Enabled ? Theme.Text : Theme.Muted;
+                base.OnRenderItemText(e);
+            }
+            protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e)
+            {
+                TextRenderer.DrawText(e.Graphics, "✓", new Font("Segoe UI Symbol", 11f, FontStyle.Bold), e.ImageRectangle, Theme.Green,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            }
+            protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e)
+            {
+                using (Pen p = new Pen(Theme.Button)) e.Graphics.DrawLine(p, 8, e.Item.Height / 2, e.Item.Width - 8, e.Item.Height / 2);
+            }
         }
 
         // Draws the window with sample pads; does not start the engine.
-        public static void Preview(string output)
+        public static void Preview(string output) { Preview(output, false); }
+
+        public static void Preview(string output, bool withMenu)
         {
             using (MainForm f = new MainForm())
             {
                 f.sample = new List<PadInfo> {
-                    new PadInfo { Id = 1, Name = "Xbox Wireless Controller", Type = 3, Battery = 70, Power = 1, Connection = 2, Mode = PadMode.Xbox, Converted = true, CanConvert = true, Calibrated = true },
-                    new PadInfo { Id = 2, Name = "DualShock 4 Wireless Controller", Type = 5, Battery = 35, Power = 1, Connection = 2, Mode = PadMode.Xbox, Converted = true, CanConvert = true, Remap = Remap.Parse("1,0,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22") },
-                    new PadInfo { Id = 3, Name = "DualSense Wireless Controller", Type = 6, Battery = 15, Power = 3, Connection = 1, CanConvert = true, HasLight = true, Options = new PadOptions { Rumble = 0, Light = 30 } },
+                    new PadInfo { Id = 1, Name = "Xbox Wireless Controller", Type = 3, Vendor = 0x045E, Product = 0x0B12, Battery = 70, Power = 1, Connection = 2, Mode = PadMode.Xbox, CanConvert = true, Calibrated = true, Converted = true },
+                    new PadInfo { Id = 2, Name = "DualShock 4 Wireless Controller", Type = 5, Vendor = 0x054C, Product = 0x09CC, Battery = 35, Power = 1, Connection = 2, Mode = PadMode.Xbox, Converted = true, CanConvert = true, HasLight = true, Remap = Remap.Parse("1,0,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22") },
+                    new PadInfo { Id = 3, Name = "DualSense Wireless Controller", Type = 6, Vendor = 0x054C, Product = 0x0CE6, Battery = 15, Power = 3, Connection = 1, Mode = PadMode.Ps4, Converted = true, CanConvert = true, HasLight = true, HasMotion = true, Options = new PadOptions { Rumble = 0, Light = 60, Color = 0xFF00A0 } },
                     new PadInfo { Id = 4, Name = "USB Gamepad", Type = 1, Battery = -1, Power = 0, Connection = 1 } };
                 f.Shown += delegate
                 {
@@ -440,6 +949,20 @@ namespace PadSwitch
                     {
                         Application.DoEvents();
                         Thread.Sleep(500);
+                        if (withMenu)
+                        {
+                            f.ShowProfileMenu();
+                            Application.DoEvents();
+                            Thread.Sleep(400);
+                            Application.DoEvents();
+                            using (Bitmap shot = new Bitmap(f.Width, f.Height))
+                            {
+                                using (Graphics g = Graphics.FromImage(shot)) g.CopyFromScreen(f.Location, Point.Empty, f.Size);
+                                shot.Save(output);
+                            }
+                            f.Close();
+                            return;
+                        }
                         using (Bitmap b = new Bitmap(f.Width, f.Height))
                         {
                             using (Graphics g = Graphics.FromImage(b))
@@ -514,16 +1037,36 @@ namespace PadSwitch
                     cards[pads[i].Id] = card;
                     list.Controls.Add(card);
                 }
+                card.Paused = sample == null && engine.Paused;
                 card.Show(pads[i], i + 1);
-                card.SetLive(pads[i].Type, sample == null ? engine.LiveState(pads[i].Id) : SampleState(pads[i].Id));
+                card.SetLive(sample == null ? engine.LiveState(pads[i].Id) : SampleState(pads[i].Id));
             }
             list.Visible = pads.Count > 0;
             empty.Visible = pads.Count == 0;
 
+            ShowProfile(sample == null ? engine.Profile : PadProfile.BrawlhallaId);
+            ShowPaused(engine.Paused, false);
             int xbox = pads.Count(p => p.Converted ? p.Mode == PadMode.Xbox : p.Type == 2 || p.Type == 3);
             string error = engine.Error;
             status.ForeColor = error.Length > 0 ? Theme.Red : xbox > 4 ? Theme.Amber : Theme.Muted;
+            if (engine.Paused)
+            {
+                status.ForeColor = Theme.Amber;
+                status.Text = L.T("PadSwitch متوقف: كل الأيادي تعمل بشكلها الأصلي ولا شيء مخفي. اضغط «تشغيل» للعودة إلى إعدادك.",
+                    "PadSwitch is paused: every pad works as itself and nothing is hidden. Press Resume to go back to your setup.");
+                return;
+            }
+            if (shortcutProblem.Length > 0 && error.Length == 0)
+            {
+                status.ForeColor = Theme.Amber;
+                status.Text = shortcutProblem;
+                return;
+            }
             status.Text = error.Length > 0 ? error
+                : engine.Profile == PadProfile.BrawlhallaId && !hideOn ? L.T("بروفايل Brawlhalla يحتاج إخفاء الأيدي الأصلية (HidHide)، وإلا تتجاهل اللعبة أيادي PS4.",
+                    "The Brawlhalla profile needs the original pads hidden (HidHide), or the game ignores the PS4 pads.")
+                : engine.Profile == PadProfile.BrawlhallaId ? L.T("Brawlhalla: في اللعبة اختر Offline Play ثم Couch Party، واجعل Max Players = 8 من الإعدادات. أبقِ PadSwitch مفتوحًا.",
+                    "Brawlhalla: in the game pick Offline Play, then Couch Party, and set Max Players to 8 in Settings. Keep PadSwitch open.")
                 : xbox > 4 ? L.T("ألعاب XInput ترى 4 أيدي Xbox فقط. حوّل الباقي إلى PS4 إذا كانت اللعبة تدعمه.", "XInput games see only 4 Xbox pads. Convert the rest to PS4 if the game supports it.")
                 : L.T("الأيدي المتصلة: ", "Connected pads: ") + pads.Count + L.T(" · أبقِ البرنامج مفتوحًا أثناء اللعب.", " · Keep PadSwitch open while playing.");
         }
@@ -656,6 +1199,76 @@ namespace PadSwitch
             Check("SDL3.dll missing message is clear in both languages", Engine.SdlMissing.Contains("SDL3.dll"), "");
             Check("Light colour saved and dimmed", pink != null && pink.Color == 0xFF00A0 && pink.Shown(50) == 0x7F0050
                 && PadOptions.Parse("100,50").Color == PadOptions.DefaultColor && PadOptions.Parse("100,50,ZZZ") == null, "");
+            PadOptions still = PadOptions.Parse("100,-1,0040FF,0");
+            Check("Motion setting saved and read back; older lines keep motion on", still != null && !still.Motion && !still.IsDefault
+                && PadOptions.Parse(still.Serialize()).Motion == false && PadOptions.Parse("100,-1,0040FF").Motion && PadOptions.Parse("100,-1,0040FF,7") == null, still == null ? "" : still.Serialize());
+            Motion mo = new Motion { GX = 1600, GY = -3200, GZ = 4800, AX = 820, AY = 8192, AZ = -1640 };
+            PadState x0 = new PadState();
+            x0.Buttons = 1u << 0;
+            byte[] ex = Mapper.ToDs4Ex(x0, mo, 0x1234, 75);
+            Check("Extended PS4 report: buttons, timestamp, motion, battery, no finger on the touchpad", ex.Length == 63 && ex[4] == 0x28
+                && BitConverter.ToUInt16(ex, 9) == 0x1234 && BitConverter.ToInt16(ex, 12) == 1600 && BitConverter.ToInt16(ex, 22) == -1640
+                && ex[29] == 7 && ex[34] == 0x80 && ex[38] == 0x80 && Mapper.ToDs4Ex(x0, mo, 0, -1)[29] == 0x1B, "");
+            Check("Known pads, each with its photo; unknown pads shown as Xbox", KnownPads.Count >= 15
+                && Enum.GetValues(typeof(PadShape)).Cast<PadShape>().All(PadPicture.HasPhoto)
+                && KnownPads.ShapeOf(0x2DC8, 0x6012, 1, "8BitDo Ultimate 2 Wireless") == PadShape.EightBitDo
+                && KnownPads.ShapeOf(0x057E, 0x2009, 7) == PadShape.SwitchPro && KnownPads.ShapeOf(0x045E, 0x028E, 2) == PadShape.Xbox360
+                && KnownPads.ShapeOf(0x054C, 0x09CC, 0) == PadShape.Ps4 && KnownPads.ShapeOf(0x054C, 0x0CE6, 0) == PadShape.Ps5
+                && KnownPads.ShapeOf(0x045E, 0x0B12, 3) == PadShape.Xbox && KnownPads.ShapeOf(0x2DC8, 0x3106, 1) == PadShape.Xbox
+                && KnownPads.NameOf(0x054C, 0x0DF2) == "DualSense Edge", "");
+            string realProfiles = ProfileStore.File_;
+            string tempProfiles = Path.Combine(Path.GetTempPath(), "padswitch-profiles-test.txt");
+            try
+            {
+                ProfileStore.File_ = tempProfiles;
+                PadProfile fifa = new PadProfile { Id = "FIFA", Name = "FIFA", Others = PadMode.Ps4 };
+                fifa.Pads[@"HID\VID_045E&PID_0B12\1"] = PadMode.Xbox;
+                fifa.Labels[@"HID\VID_045E&PID_0B12\1"] = "Xbox Wireless Controller";
+                PadProfile mine = new PadProfile { Id = "يدي", Name = "يدي" };
+                mine.Pads[@"HID\B"] = PadMode.Ps4;
+                ProfileStore.Save(new List<PadProfile> { fifa, mine, PadProfile.Brawlhalla() });
+                List<PadProfile> back2 = ProfileStore.Load();
+                Check("Profiles saved and read back (Arabic names, built-ins not stored)", back2.Count == 2 && back2[0].Others == PadMode.Ps4
+                    && back2[0].Pads.Count == 1 && back2[0].Labels.Values.First() == "Xbox Wireless Controller" && back2[1].Name == "يدي" && !back2[1].Others.HasValue,
+                    File.ReadAllText(tempProfiles).Replace("\r\n", " | "));
+                File.WriteAllBytes(tempProfiles, new byte[] { 0x5B, 0xFF, 0x00, 0x0A, 0x70, 0x61, 0x64, 0x3D, 0x09, 0x0A, 0x5B, 0x2A, 0x78, 0x5D });
+                Check("Damaged profiles file is ignored", ProfileStore.Load().All(q => !q.BuiltIn), "");
+                Check("Profile names: no empty, no * start, no brackets", PadProfile.ValidName("FIFA 23") && !PadProfile.ValidName(" ") && !PadProfile.ValidName("*x") && !PadProfile.ValidName("a]b"), "");
+            }
+            finally { ProfileStore.File_ = realProfiles; try { File.Delete(tempProfiles); } catch (Exception) { } }
+            string realShortcuts = ShortcutStore.File_;
+            string tempShortcuts = Path.Combine(Path.GetTempPath(), "padswitch-shortcuts-test.txt");
+            try
+            {
+                ShortcutStore.File_ = tempShortcuts;
+                ShortcutStore.Save(new List<ProfileShortcut> {
+                    new ProfileShortcut { Id = PadProfile.BrawlhallaId, Key = Keys.Control | Keys.Alt | Keys.D1, Combo = (1u << 5) | (1u << 11) },
+                    new ProfileShortcut { Id = "يدي", Key = Keys.F9 },
+                    new ProfileShortcut { Id = "empty" } });
+                List<ProfileShortcut> sc = ShortcutStore.Load();
+                Check("Shortcuts saved and read back", sc.Count == 2 && sc[0].Key == (Keys.Control | Keys.Alt | Keys.D1) && sc[0].Combo == 0x820
+                    && sc[1].Id == "يدي" && sc[1].Key == Keys.F9 && sc[1].Combo == 0, File.ReadAllText(tempShortcuts).Replace("\r\n", " | "));
+                Check("Shortcut rules: a modifier or F key, and two pad buttons", ProfileShortcut.ValidKey(Keys.Control | Keys.D1) && ProfileShortcut.ValidKey(Keys.F9)
+                    && !ProfileShortcut.ValidKey(Keys.A) && !ProfileShortcut.ValidKey(Keys.Control | Keys.ControlKey)
+                    && ProfileShortcut.ValidCombo(0x820) && !ProfileShortcut.ValidCombo(1u << 5)
+                    && ProfileShortcut.KeyText(Keys.Control | Keys.Alt | Keys.D1) == "Ctrl+Alt+1" && ProfileShortcut.ComboText(0x820) == "Home/PS + ↑", ProfileShortcut.ComboText(0x820));
+            }
+            finally { ShortcutStore.File_ = realShortcuts; try { File.Delete(tempShortcuts); } catch (Exception) { } }
+            Check("Brawlhalla profile: all PS4, own ids, hiding on", PadProfile.Brawlhalla().Others == PadMode.Ps4 && PadProfile.Brawlhalla().UniqueIds && PadProfile.Brawlhalla().Hide, "");
+            string realSettings = SettingsStore.File_;
+            string tempSettings = Path.Combine(Path.GetTempPath(), "padswitch-settings-profile-test.txt");
+            try
+            {
+                SettingsStore.File_ = tempSettings;
+                Dictionary<string, PadMode> ms = new Dictionary<string, PadMode>();
+                ms["A"] = PadMode.Original; ms["B"] = PadMode.Ps4; ms["C"] = PadMode.Xbox;
+                SettingsStore.Save(true, ms, PadMode.Xbox, true, PadProfile.BrawlhallaId);
+                Dictionary<string, PadMode> read = SettingsStore.LoadModes();
+                Check("Profile, default type and own ids saved; a pad kept Original under an Xbox default", SettingsStore.LoadValue("default") == "Xbox"
+                    && SettingsStore.LoadValue("unique") == "1" && SettingsStore.LoadValue("profile") == PadProfile.BrawlhallaId
+                    && read.Count == 2 && read["A"] == PadMode.Original && read["B"] == PadMode.Ps4, File.ReadAllText(tempSettings).Replace("\r\n", " | "));
+            }
+            finally { SettingsStore.File_ = realSettings; try { File.Delete(tempSettings); } catch (Exception) { } }
             Check("HidHide list parsing", HidHide.Parse("--dev-hide \"HID\\A\\1\"\r\n--app-reg \"C:\\x.exe\"", "--dev-hide").SetEquals(new[] { @"HID\A\1" }), "");
         }
 
@@ -1059,7 +1672,10 @@ namespace PadSwitch
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 if (args[0] == "--preview") MainForm.Preview(args[1]);
+                else if (args[0] == "--preview-menu") MainForm.Preview(args[1], true);
                 else if (args[0] == "--preview-options") PadOptionsDialog.Preview(args[1]);
+                else if (args[0] == "--preview-profile") ProfileDialog.Preview(args[1]);
+                else if (args[0] == "--preview-shortcuts") ShortcutsDialog.Preview(args[1]);
                 else RemapDialog.Preview(args[1]);
                 return 0;
             }
@@ -1076,6 +1692,7 @@ namespace PadSwitch
                 if (args.Length == 2 && args[0] == "--battery") return SelfTest.Battery(args[1]);
                 if (args.Length == 2 && args[0] == "--engine-test") return EngineTest.Run(args[1]);
                 if (args.Length == 2 && args[0] == "--live") return SelfTest.Live(args[1]);
+                if (args.Length == 2 && args[0] == "--gyro-test") return EngineTest.GyroProbe(args[1]);
                 if (args.Length == 2 && args[0] == "--live-calibration") return SelfTest.LiveCalibration(args[1]);
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
