@@ -23,6 +23,37 @@ namespace PadSwitch
         }
     }
 
+    // Gyro and accelerometer as the virtual DualShock 4 sends them.
+    internal struct Motion
+    {
+        public short GX, GY, GZ, AX, AY, AZ;
+
+        public bool Same(Motion o) { return GX == o.GX && GY == o.GY && GZ == o.GZ && AX == o.AX && AY == o.AY && AZ == o.AZ; }
+
+        // ViGEmBus's virtual pad carries its own calibration, which SDL and Steam apply when they read it.
+        // Measured: SDL value = (raw - 0) * slope + offset, per axis. Encoding with the inverse makes
+        // the game see the same turn rate and tilt as the real pad.
+        private static readonly double[] GyroSlope = { 0.0010663926, 0.0010606920, 0.0010597974 };
+        private static readonly double[] GyroOffset = { -0.0010663926, 0, 0 };
+        private static readonly double[] AccelSlope = { 0.0012100253, 0.0012145962, 0.0012267515 };
+        private static readonly double[] AccelOffset = { 0.3593775, 0.05101304, 0.6280967 };
+
+        private static short Clamp(double v) { return (short)Math.Max(short.MinValue, Math.Min(short.MaxValue, Math.Round(v))); }
+        private static short Gyro(float[] v, int i) { return Clamp((v[i] - GyroOffset[i]) / GyroSlope[i]); }
+        private static short Accel(float[] v, int i) { return Clamp((v[i] - AccelOffset[i]) / AccelSlope[i]); }
+
+        // Sensors at rest: what SDL reads as zero turn and zero acceleration.
+        public static readonly Motion Still = FromSdl(new float[3], new float[3]);
+
+        public static Motion FromSdl(float[] gyro, float[] accel)
+        {
+            Motion m = new Motion();
+            m.GX = Gyro(gyro, 0); m.GY = Gyro(gyro, 1); m.GZ = Gyro(gyro, 2);
+            m.AX = Accel(accel, 0); m.AY = Accel(accel, 1); m.AZ = Accel(accel, 2);
+            return m;
+        }
+    }
+
     internal static class Mapper
     {
         // Index = SDL button: south, east, west, north, back, guide, start, L3, R3, L1, R1, up, down, left, right
@@ -69,6 +100,25 @@ namespace PadSwitch
             r[6] = (byte)((On(s, 5) ? 1 : 0) | (On(s, 20) || On(s, 15) ? 2 : 0));
             r[7] = lt;
             r[8] = rt;
+            return r;
+        }
+
+        // DS4_REPORT_EX: the plain report, then timestamp, motion, battery and an untouched touchpad.
+        public static byte[] ToDs4Ex(PadState s, Motion m, ushort stamp, int battery)
+        {
+            byte[] r = new byte[63];
+            Array.Copy(ToDs4(s), r, 9);
+            BitConverter.GetBytes(stamp).CopyTo(r, 9);
+            BitConverter.GetBytes(m.GX).CopyTo(r, 12);
+            BitConverter.GetBytes(m.GY).CopyTo(r, 14);
+            BitConverter.GetBytes(m.GZ).CopyTo(r, 16);
+            BitConverter.GetBytes(m.AX).CopyTo(r, 18);
+            BitConverter.GetBytes(m.AY).CopyTo(r, 20);
+            BitConverter.GetBytes(m.AZ).CopyTo(r, 22);
+            // Low 4 bits: level 0..10; bit 4: on a cable (then 11 means full).
+            r[29] = battery >= 0 ? (byte)Math.Min(10, battery / 10) : (byte)0x1B;
+            r[32] = 1;                                   // one touchpad packet
+            foreach (int finger in new[] { 34, 38, 43, 47, 52, 56 }) r[finger] = 0x80; // no finger down
             return r;
         }
 
@@ -323,6 +373,9 @@ namespace PadSwitch
         public bool DirectRumble; // an Xbox wireless pad reachable past the XInput slots
         public PadOptions Options = new PadOptions();
         public bool HasLight;     // PlayStation light bar or Xbox wireless button light
+        public bool HasMotion;    // the pad has a gyro that SDL can read
+        public ushort Vendor, Product;
+        public string Key;        // stable id of the physical pad, for profiles
         public string Note = "";
     }
 
@@ -347,6 +400,9 @@ namespace PadSwitch
             public string WgiKey;       // the WGI controller this pad was matched to
             public string Gip;          // wireless address of an Xbox pad, for direct rumble
             public bool CanConvert, Sent;
+            public bool HasMotion, MotionFailed, ExUsed;
+            public Motion LastMotion;
+            public long MotionAt, PluggedAt;
             public List<string> Nodes;
             public VirtualPad Virtual;
             public PadState Last;
@@ -367,6 +423,7 @@ namespace PadSwitch
         private Dictionary<string, Remap> remaps = new Dictionary<string, Remap>(StringComparer.OrdinalIgnoreCase);
         private Dictionary<string, PadOptions> options = new Dictionary<string, PadOptions>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<uint, PadState> live = new Dictionary<uint, PadState>(); // what each pad does right now, for the window
+        private readonly Dictionary<uint, float[]> liveMotion = new Dictionary<uint, float[]>(); // gyro rad/s x,y,z then accel m/s2 x,y,z
         public bool UseSavedCalibration = true; // tests turn this off
         private readonly AutoResetEvent hideSignal = new AutoResetEvent(false);
         private readonly Thread loop, hideLoop;
@@ -377,6 +434,45 @@ namespace PadSwitch
         private VigemBus bus;
         private WgiBattery wgi;
         public bool Persist; // only the window saves settings; tests leave them alone
+        private PadMode defaultMode = PadMode.Original; // for pads the active profile does not name
+        private bool uniqueIds;                          // every PS4 pad gets its own product id (Brawlhalla)
+        private volatile string profile = "";
+        public string Profile { get { return profile; } }
+        public bool UniqueIds { get { return uniqueIds; } }
+
+        // Paused: no virtual pads and nothing hidden; the chosen types wait until resumed.
+        private volatile bool paused;
+        public bool Paused { get { return paused; } }
+
+        public void SetPaused(bool on)
+        {
+            Post(delegate
+            {
+                if (paused == on) return;
+                paused = on;
+                if (on)
+                {
+                    foreach (Pad p in pads.Values) { Release(p); p.WaitingForBus = false; p.Note = ""; }
+                    DropOrphans(true);
+                    nodesByKey.Clear();
+                    UpdateHidden();
+                }
+                else foreach (Pad p in pads.Values.OrderBy(x => x.Id).ToList()) ApplyMode(p, ModeFor(p));
+            });
+        }
+
+        // Button combinations that switch profiles (bits of SDL buttons). Fires on the engine
+        // thread when a pad starts holding all buttons of one; the pad gives a short buzz.
+        private volatile uint[] combos = new uint[0];
+        public bool CombosOff;  // while a shortcut is being recorded
+        public event Action<uint> ComboPressed;
+        public void SetCombos(IEnumerable<uint> list) { combos = list.Where(c => c != 0).ToArray(); }
+
+        private PadMode ModeFor(Pad p)
+        {
+            PadMode m;
+            return modes.TryGetValue(p.Key, out m) ? m : defaultMode;
+        }
         public Func<string, bool> TestSource; // tests: a virtual pad that may act as a real one
 
         // A virtual pad whose source dropped out briefly (wireless hiccup, battery swap).
@@ -400,17 +496,75 @@ namespace PadSwitch
 
         public void SetMode(uint id, PadMode mode)
         {
-            Post(delegate { Pad p; if (pads.TryGetValue(id, out p)) { ApplyMode(p, mode); SaveSettings(); } });
+            Post(delegate { Pad p; if (pads.TryGetValue(id, out p)) { ApplyMode(p, mode); profile = ""; SaveSettings(); } });
         }
 
-        public void SetAll(PadMode mode)
+        // The pads keep their types; the setup is just no longer called by a profile's name.
+        public void ForgetProfile() { Post(delegate { profile = ""; SaveSettings(); }); }
+
+        public void SetAll(PadMode mode) { ApplyProfile(PadProfile.All(mode)); }
+
+        // A profile sets the type of the pads it names, and of every other pad when it says so.
+        // The setup from before a shortcut switched profiles, so pressing it again goes back.
+        private sealed class Setup
+        {
+            public Dictionary<string, PadMode> Modes;
+            public PadMode Default;
+            public bool Unique;
+            public string Profile;
+        }
+        private Setup beforeShortcut;
+
+        public void ApplyProfile(PadProfile pr) { ApplyProfile(pr, false); }
+
+        public void ApplyProfile(PadProfile pr, bool fromShortcut)
         {
             Post(delegate
             {
-                if (mode == PadMode.Original) { modes.Clear(); nodesByKey.Clear(); DropOrphans(true); }
-                foreach (Pad p in pads.Values.OrderBy(x => x.Id).ToList()) ApplyMode(p, mode);
-                SaveSettings();
+                if (!fromShortcut) beforeShortcut = null;
+                else if (beforeShortcut == null)
+                    beforeShortcut = new Setup { Modes = new Dictionary<string, PadMode>(modes, StringComparer.OrdinalIgnoreCase),
+                        Default = defaultMode, Unique = uniqueIds, Profile = profile };
+                UseProfileNow(pr);
             });
+        }
+
+        // Second press of a shortcut: back to the setup from before, or to all original.
+        public void RevertProfile()
+        {
+            Post(delegate
+            {
+                Setup b = beforeShortcut;
+                beforeShortcut = null;
+                if (b == null) { UseProfileNow(PadProfile.All(PadMode.Original)); return; }
+                PadProfile back = new PadProfile { Id = b.Profile ?? "", Others = b.Default, UniqueIds = b.Unique };
+                foreach (KeyValuePair<string, PadMode> kv in b.Modes) back.Pads[kv.Key] = kv.Value;
+                UseProfileNow(back);
+            });
+        }
+
+        private void UseProfileNow(PadProfile pr)
+        {
+            {
+                if (pr.Others.HasValue)
+                {
+                    modes.Clear();
+                    nodesByKey.Clear();
+                    defaultMode = pr.Others.Value;
+                    if (defaultMode == PadMode.Original) DropOrphans(true);
+                }
+                foreach (KeyValuePair<string, PadMode> kv in pr.Pads) modes[kv.Key] = kv.Value;
+                if (uniqueIds != pr.UniqueIds)
+                {
+                    // New product ids need new virtual pads.
+                    uniqueIds = pr.UniqueIds;
+                    foreach (Pad p in pads.Values) Release(p);
+                    DropOrphans(true);
+                }
+                foreach (Pad p in pads.Values.OrderBy(x => x.Id).ToList()) ApplyMode(p, ModeFor(p));
+                profile = pr.Id;
+                SaveSettings();
+            }
         }
 
         public void SetHide(bool on) { Post(delegate { hideOriginals = on; UpdateHidden(); SaveSettings(); }); }
@@ -418,7 +572,7 @@ namespace PadSwitch
         private void SaveSettings()
         {
             if (!Persist) return;
-            try { SettingsStore.Save(hideOriginals, modes); }
+            try { SettingsStore.Save(hideOriginals, modes, defaultMode, uniqueIds, profile); }
             catch (Exception e) { error = L.T("تعذر حفظ الإعدادات: ", "Could not save settings: ") + e.Message; }
         }
 
@@ -533,8 +687,7 @@ namespace PadSwitch
                     try { RemapStore.Save(remaps); }
                     catch (Exception e) { p.Note = L.T("تعذر حفظ تعيين الأزرار: ", "Could not save the button layout: ") + e.Message; }
                 }
-                PadMode mode;
-                if (modes.TryGetValue(p.Key, out mode)) ApplyMode(p, mode);
+                ApplyMode(p, ModeFor(p));
             });
         }
 
@@ -550,6 +703,13 @@ namespace PadSwitch
         {
             PadState s;
             lock (gate) return live.TryGetValue(id, out s) ? s : new PadState();
+        }
+
+        // The pad's gyro and accelerometer right now (SDL units), or null without a sensor.
+        public float[] LiveMotion(uint id)
+        {
+            float[] m;
+            lock (gate) return liveMotion.TryGetValue(id, out m) ? (float[])m.Clone() : null;
         }
 
         public void ClearCalibration(uint id)
@@ -569,8 +729,7 @@ namespace PadSwitch
                 try { CalibrationStore.Save(calibrations); }
                 catch (Exception e) { p.Note = L.T("تعذر حفظ المعايرة: ", "Could not save the calibration: ") + e.Message; }
             }
-            PadMode mode;
-            if (modes.TryGetValue(p.Key, out mode)) ApplyMode(p, mode);
+            ApplyMode(p, ModeFor(p));
         }
 
         private void Measure(Pad p, long now)
@@ -588,8 +747,17 @@ namespace PadSwitch
 
         private void ApplyMode(Pad p, PadMode mode)
         {
-            bool need = p.CanConvert && Mapper.NeedsVirtual(p.Type, mode, p.Calibration != null || p.Remap != null);
+            bool need = p.CanConvert && (Mapper.NeedsVirtual(p.Type, mode, p.Calibration != null || p.Remap != null)
+                || (uniqueIds && mode == PadMode.Ps4));
             if (mode != PadMode.Original && !p.CanConvert) return;
+            if (paused)
+            {
+                Release(p);
+                modes[p.Key] = mode;
+                nodesByKey.Remove(p.Key);
+                UpdateHidden();
+                return;
+            }
             if (p.Virtual != null && (!need || p.Virtual.Mode != mode)) Release(p);
             modes[p.Key] = mode;
             nodesByKey.Remove(p.Key);
@@ -598,8 +766,10 @@ namespace PadSwitch
                 try
                 {
                     if (bus == null) bus = new VigemBus();
-                    p.Virtual = bus.Plug(mode);
+                    p.Virtual = bus.Plug(mode, uniqueIds && mode == PadMode.Ps4 ? FreeProduct() : (ushort)0);
                     p.Sent = false;
+                    p.ExUsed = p.MotionFailed = false;
+                    p.PluggedAt = Clock.Now;
                     error = "";
                 }
                 catch (Exception e)
@@ -621,6 +791,16 @@ namespace PadSwitch
             if (!need && p.WaitingForBus) { p.WaitingForBus = false; p.Note = ""; }
             if (p.Virtual != null) nodesByKey[p.Key] = p.Nodes;
             UpdateHidden();
+        }
+
+        // Brawlhalla's engine mixes up pads that share a product id, so each gets its own: 05C4, 05C5, ...
+        private ushort FreeProduct()
+        {
+            HashSet<ushort> used = new HashSet<ushort>(pads.Values.Where(x => x.Virtual != null).Select(x => x.Virtual.Product)
+                .Concat(orphans.Values.Select(o => o.Pad.Product)));
+            ushort id = 0x05C4;
+            while (used.Contains(id)) id++;
+            return id;
         }
 
         private static void Release(Pad p)
@@ -668,7 +848,14 @@ namespace PadSwitch
             {
                 // A damaged settings file must not stop PadSwitch: start without that file.
                 if (UseSavedCalibration) { calibrations = CalibrationStore.Load(); remaps = RemapStore.Load(); options = PadOptionsStore.Load(); }
-                if (Persist) foreach (KeyValuePair<string, PadMode> kv in SettingsStore.LoadModes()) modes[kv.Key] = kv.Value;
+                if (Persist)
+                {
+                    foreach (KeyValuePair<string, PadMode> kv in SettingsStore.LoadModes()) modes[kv.Key] = kv.Value;
+                    PadMode d;
+                    if (Enum.TryParse(SettingsStore.LoadValue("default"), out d)) defaultMode = d;
+                    uniqueIds = SettingsStore.LoadValue("unique") == "1";
+                    profile = SettingsStore.LoadValue("profile");
+                }
                 try { Sdl.Start(); }
                 catch (DllNotFoundException) { throw new InvalidOperationException(SdlMissing); }
                 catch (BadImageFormatException) { throw new InvalidOperationException(SdlMissing); }
@@ -757,10 +944,31 @@ namespace PadSwitch
             PadState s = Sdl.Read(p.Handle);
             if (p.Calibration != null) s = p.Calibration.Apply(s);
             if (p.Remap != null) s = p.Remap.Apply(s);
-            if (!p.Sent || !s.Same(p.Last))
+            // Motion goes only to a virtual PS4 pad, and only while the option is on. Once a pad has
+            // had motion it keeps the long report, with the sensors at rest, so nothing stays stuck.
+            bool ps4 = p.Virtual.Mode == PadMode.Ps4;
+            bool motion = ps4 && p.HasMotion && p.Options.Motion && !p.MotionFailed;
+            bool ex = motion || (ps4 && p.ExUsed && !p.MotionFailed);
+            Motion m = motion ? Sdl.ReadMotion(p.Handle) : Motion.Still;
+            bool moved = ex && !m.Same(p.LastMotion) && now - p.MotionAt >= 4;
+            if (!p.Sent || !s.Same(p.Last) || moved)
             {
-                int result = p.Virtual.Submit(s);
-                if (result == 0) { p.Last = s; p.Sent = true; }
+                int result = ex ? p.Virtual.Submit(s, m, p.Battery) : p.Virtual.Submit(s);
+                if (result == 0)
+                {
+                    p.Last = s; p.Sent = true;
+                    if (ex) { p.LastMotion = m; p.MotionAt = now; p.ExUsed = true; }
+                }
+                else if (ex)
+                {
+                    // Right after plugging, the pad is not ready yet; later, an old ViGEmBus refuses motion.
+                    if (Clock.Now - p.PluggedAt > 1500)
+                    {
+                        p.MotionFailed = true;
+                        p.Sent = false;
+                        p.Note = L.T("ViGEmBus قديم لا يدعم الحركة (Gyro)، حدّثه لتعمل.", "ViGEmBus is too old for motion (gyro); update it.");
+                    }
+                }
                 else error = L.T("تعذر إرسال الأزرار إلى اليد الافتراضية (رمز ", "Could not send input to the virtual pad (code ") + result + ").";
             }
             // SDL stops a rumble after its duration, so renew it while a game keeps it on.
@@ -802,8 +1010,30 @@ namespace PadSwitch
             PadState s = Sdl.Read(p.Handle);
             uint bits = s.Buttons;
             PadState shown = p.Calibration != null ? p.Calibration.Apply(s) : s;
-            lock (gate) live[p.Id] = shown;
+            float[] motion = null;
+            if (p.HasMotion)
+            {
+                motion = new float[6];
+                float[] g = new float[3], a = new float[3];
+                Sdl.ReadMotionRaw(p.Handle, g, a);
+                Array.Copy(g, motion, 3);
+                Array.Copy(a, 0, motion, 3, 3);
+            }
+            lock (gate)
+            {
+                live[p.Id] = shown;
+                if (motion != null) liveMotion[p.Id] = motion;
+            }
             if (bits == p.PressBits) return;
+            uint before = p.PressBits;
+            if (!CombosOff)
+                foreach (uint c in combos)
+                    if ((bits & c) == c && (before & c) != c)
+                    {
+                        Action<uint> fire = ComboPressed;
+                        Rumble(p, 0x7000, 0x7000, 180);
+                        if (fire != null) fire(c);
+                    }
             if (bits != 0) p.PressAt = Clock.Now;
             p.PressBits = bits;
         }
@@ -872,14 +1102,10 @@ namespace PadSwitch
                 }
                 Sdl.SDL_CloseGamepad(p.Handle);
                 pads.Remove(p.Id);
-                lock (gate) live.Remove(p.Id);
+                lock (gate) { live.Remove(p.Id); liveMotion.Remove(p.Id); }
             }
             DropOrphans(false);
-            foreach (Pad p in pads.Values.Where(x => x.WaitingForBus && Clock.Now >= x.RetryAt).ToList())
-            {
-                PadMode want;
-                if (modes.TryGetValue(p.Key, out want)) ApplyMode(p, want);
-            }
+            foreach (Pad p in pads.Values.Where(x => x.WaitingForBus && Clock.Now >= x.RetryAt).ToList()) ApplyMode(p, ModeFor(p));
             foreach (uint id in present)
             {
                 if (pads.ContainsKey(id)) continue;
@@ -898,6 +1124,7 @@ namespace PadSwitch
                 p.Vendor = Sdl.SDL_GetGamepadVendorForID(id);
                 p.Product = Sdl.SDL_GetGamepadProductForID(id);
                 p.CanConvert = chain != null; // unknown origin could be a virtual pad
+                p.HasMotion = Sdl.EnableMotion(handle);
                 p.Nodes = DeviceTree.NodesToHide(chain);
                 p.Gip = GipAddress(chain);
                 // The parent node carries the pad's own address, so pads are not mixed up.
@@ -910,15 +1137,15 @@ namespace PadSwitch
                 PadOptions saved0;
                 if (options.TryGetValue(OptionsKey(p), out saved0)) p.Options = saved0.Copy();
                 pads[id] = p;
-                PadMode saved;
+                PadMode saved = ModeFor(p);
                 Orphan back;
                 if (orphans.TryGetValue(p.Key, out back))
                 {
                     orphans.Remove(p.Key);
-                    if (modes.TryGetValue(p.Key, out saved) && back.Pad.Mode == saved) p.Virtual = back.Pad; // same virtual pad again
+                    if (back.Pad.Mode == saved && saved != PadMode.Original) { p.Virtual = back.Pad; p.ExUsed = true; } // same virtual pad again
                     else back.Pad.Dispose();
                 }
-                if (modes.TryGetValue(p.Key, out saved) && saved != PadMode.Original) ApplyMode(p, saved);
+                if (saved != PadMode.Original) ApplyMode(p, saved);
             }
             MatchBattery(Clock.Now);
             List<PadInfo> list = new List<PadInfo>();
@@ -928,8 +1155,10 @@ namespace PadSwitch
                 PadInfo info = new PadInfo();
                 info.Id = p.Id; info.Name = p.Name; info.Type = p.Type;
                 info.Battery = p.Battery; info.Power = p.Power; info.Connection = p.Connection;
-                PadMode mode;
-                info.Mode = modes.TryGetValue(p.Key, out mode) ? mode : PadMode.Original;
+                info.Mode = ModeFor(p);
+                info.Key = p.Key;
+                info.Vendor = p.Vendor; info.Product = p.Product;
+                info.HasMotion = p.HasMotion;
                 info.Converted = p.Virtual != null;
                 info.CanConvert = p.CanConvert;
                 info.Calibrated = p.Calibration != null;
