@@ -10,7 +10,7 @@ using System.Threading;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("PadSwitch")]
-[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyVersion("1.3.0.0")]
 
 namespace PadSwitch
 {
@@ -1214,6 +1214,8 @@ namespace PadSwitch
                 && KnownPads.ShapeOf(0x2DC8, 0x6012, 1, "8BitDo Ultimate 2 Wireless") == PadShape.EightBitDo
                 && KnownPads.ShapeOf(0x057E, 0x2009, 7) == PadShape.SwitchPro && KnownPads.ShapeOf(0x045E, 0x028E, 2) == PadShape.Xbox360
                 && KnownPads.ShapeOf(0x054C, 0x09CC, 0) == PadShape.Ps4 && KnownPads.ShapeOf(0x054C, 0x0CE6, 0) == PadShape.Ps5
+                && KnownPads.ShapeOf(0x054C, 0x0268, 4) == PadShape.Ps3 && KnownPads.ShapeOf(0x28DE, 0x1142, 1) == PadShape.SteamController
+                && KnownPads.ShapeOf(0x057E, 0x2006, 8) == PadShape.JoyConLeft && KnownPads.ShapeOf(0x057E, 0x2007, 9) == PadShape.JoyConRight
                 && KnownPads.ShapeOf(0x045E, 0x0B12, 3) == PadShape.Xbox && KnownPads.ShapeOf(0x2DC8, 0x3106, 1) == PadShape.Xbox
                 && KnownPads.NameOf(0x054C, 0x0DF2) == "DualSense Edge", "");
             string realProfiles = ProfileStore.File_;
@@ -1676,6 +1678,7 @@ namespace PadSwitch
                 else if (args[0] == "--preview-options") PadOptionsDialog.Preview(args[1]);
                 else if (args[0] == "--preview-profile") ProfileDialog.Preview(args[1]);
                 else if (args[0] == "--preview-shortcuts") ShortcutsDialog.Preview(args[1]);
+                else if (args[0] == "--preview-pads") PadPicture.PreviewAll(args[1]);
                 else RemapDialog.Preview(args[1]);
                 return 0;
             }
@@ -1689,6 +1692,11 @@ namespace PadSwitch
                 }
                 if (args.Length == 2 && args[0] == "--selftest") return SelfTest.Run(args[1]);
                 if (args.Length == 2 && args[0] == "--probe") return SelfTest.Probe(args[1]);
+                if (args.Length == 2 && args[0] == "--trigger-test") return EngineTest.TriggerTest(args[1]);
+                if (args.Length == 3 && args[0] == "--trigger-probe") {
+                    foreach (string kv in args[2].Split(',')) { string[] q = kv.Split('='); if (q.Length == 2) Sdl.ExtraHints[q[0]] = q[1]; }
+                    return EngineTest.TriggerProbe(args[1], false);
+                }
                 if (args.Length == 2 && args[0] == "--battery") return SelfTest.Battery(args[1]);
                 if (args.Length == 2 && args[0] == "--engine-test") return EngineTest.Run(args[1]);
                 if (args.Length == 2 && args[0] == "--live") return SelfTest.Live(args[1]);

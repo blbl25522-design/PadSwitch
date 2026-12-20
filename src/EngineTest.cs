@@ -638,5 +638,116 @@ namespace PadSwitch
             File.WriteAllText(output, Log.ToString(), Encoding.UTF8);
             return failed == 0 ? 0 : 1;
         }
-    }
+    
+        // Six virtual Xbox 360 pads hold both triggers; SDL reads them with or without GameInput.
+        // Shows which pads still get two separate triggers and what device path each has.
+        public static int TriggerProbe(string output, bool gameInput)
+        {
+            StringBuilder log = new StringBuilder();
+            List<VirtualPad> made = new List<VirtualPad>();
+            try
+            {
+                using (VigemBus bus = new VigemBus())
+                {
+                    for (int i = 0; i < 6; i++) made.Add(bus.Plug(PadMode.Xbox));
+                    PadState both = new PadState { LT = 32767, RT = 20000, Buttons = 1 };
+                    Thread.Sleep(2500);
+                    foreach (VirtualPad v in made) v.Submit(both);
+                    Sdl.GameInput = gameInput;
+                    Sdl.Start();
+                    Thread.Sleep(2500);
+                    foreach (VirtualPad v in made) v.Submit(both);
+                    Thread.Sleep(500);
+                    uint[] ids = Sdl.Gamepads();
+                    log.AppendLine("GameInput " + gameInput + " | gamepads " + ids.Length + " | submit " + made[0].Submit(both));
+                    IntPtr[] open = ids.Select(i => Sdl.SDL_OpenGamepad(i)).ToArray();
+                    // Each pad holds its own values: LX tells SDL's reading which virtual pad it is.
+                    for (int k = 0; k < 60; k++)
+                    {
+                        for (int v = 0; v < made.Count; v++)
+                            made[v].Submit(new PadState { LX = (short)(v * 5000 + (k % 2)), LT = (short)(2000 + v * 5000), RT = (short)(31000 - v * 5000), Buttons = 1u << v });
+                        Thread.Sleep(30);
+                        Sdl.SDL_UpdateGamepads();
+                    }
+                    int good = 0, xusb = 0;
+                    for (int n = 0; n < ids.Length; n++)
+                    {
+                        uint id = ids[n];
+                        PadState st = open[n] == IntPtr.Zero ? new PadState() : Sdl.Read(open[n]);
+                        int v = (int)Math.Round(st.LX / 5000.0);
+                        string line = "#" + id + " pad " + v + " | sdl LT " + st.LT + " RT " + st.RT + " buttons " + st.Buttons;
+                        using (XusbPad x = XusbPad.Open(Sdl.PathOf(id)))
+                        {
+                            if (x == null) line += " | xusb none: " + XusbPad.Why;
+                            else
+                            {
+                                xusb++;
+                                int lt = x.Raw[13], rt = x.Raw[14], lx = BitConverter.ToInt16(x.Raw, 15), btn = BitConverter.ToUInt16(x.Raw, 11);
+                                int wantLt = (2000 + v * 5000) * 255 / 32767, wantRt = (31000 - v * 5000) * 255 / 32767;
+                                bool ok = Math.Abs(lt - wantLt) <= 1 && Math.Abs(rt - wantRt) <= 1 && Math.Abs(lx - v * 5000) <= 1;
+                                if (ok) good++;
+                                line += " | xusb LT " + lt + " RT " + rt + " LX " + lx + " btn " + btn.ToString("X4") + (ok ? " OK" : " WRONG want " + wantLt + "/" + wantRt);
+                            }
+                        }
+                        log.AppendLine(line);
+                    }
+                    log.AppendLine("xusb opened " + xusb + " of " + ids.Length + ", matching its own pad: " + good);
+                    foreach (IntPtr pad in open) if (pad != IntPtr.Zero) Sdl.SDL_CloseGamepad(pad);
+                    Sdl.SDL_Quit();
+                    foreach (VirtualPad v in made) v.Dispose();
+                }
+            }
+            catch (Exception e) { log.AppendLine("ERROR " + e); }
+            File.WriteAllText(output, log.ToString(), Encoding.UTF8);
+            return 0;
+        }
+
+        // Six Xbox pads (more than XInput's four) each hold both triggers at their own levels;
+        // the engine must see both triggers apart on every one of them.
+        public static int TriggerTest(string output)
+        {
+            List<VirtualPad> made = new List<VirtualPad>();
+            Engine engine = null;
+            try
+            {
+                using (VigemBus bus = new VigemBus())
+                {
+                    for (int i = 0; i < 6; i++) made.Add(bus.Plug(PadMode.Xbox));
+                    Thread.Sleep(1500);
+                    engine = new Engine();
+                    engine.UseSavedCalibration = false;
+                    engine.TestSource = path => path.IndexOf("PID_028E", StringComparison.OrdinalIgnoreCase) >= 0;
+                    engine.Start();
+                    List<PadInfo> found = null;
+                    Until(delegate { found = engine.Snapshot.Where(p => p.Product == 0x028E).ToList(); return found.Count >= 6; }, 10000);
+                    Check("Engine finds six Xbox pads", found != null && found.Count >= 6, found == null ? "" : found.Count.ToString());
+                    string detail = "";
+                    int good = 0;
+                    Until(delegate
+                    {
+                        for (int v = 0; v < made.Count; v++)
+                            made[v].Submit(new PadState { LX = (short)(v * 5000 + 1), LT = (short)(4000 + v * 5000), RT = (short)(30000 - v * 5000) });
+                        good = 0;
+                        detail = "";
+                        foreach (PadInfo p in found)
+                        {
+                            PadState st = engine.LiveState(p.Id);
+                            int v = (int)Math.Round(st.LX / 5000.0);
+                            bool ok = Math.Abs(st.LT - (4000 + v * 5000)) < 400 && Math.Abs(st.RT - (30000 - v * 5000)) < 400;
+                            if (ok) good++;
+                            detail += v + ":" + st.LT + "/" + st.RT + " ";
+                        }
+                        return good == found.Count;
+                    }, 6000);
+                    Check("Both triggers pressed together read apart on every Xbox pad, past four", found != null && good == found.Count && good >= 6, detail);
+                    engine.Dispose();
+                    engine = null;
+                    foreach (VirtualPad v in made) v.Dispose();
+                }
+            }
+            catch (Exception e) { Check("Unexpected error", false, e.ToString()); }
+            finally { if (engine != null) engine.Dispose(); }
+            return Finish(output);
+        }
+}
 }

@@ -34,31 +34,47 @@ namespace PadSwitch
 
         private static readonly Dictionary<PadShape, Layout_> Layouts = new Dictionary<PadShape, Layout_>
         {
-            { PadShape.Ps4, Touch(Make("ps4", P(308, 111, 12), P(335, 85, 12), P(281, 85, 12), P(308, 58, 12),
-                P(118, 47, 7), P(192, 140, 8), P(268, 47, 7), P(80, 24, 14), P(305, 24, 14),
-                P(78, 64, 9), P(78, 106, 9), P(57, 85, 9), P(100, 85, 9), null, P(132, 135, 26), P(255, 135, 26)), 137, 32, 120, 63) },
-            { PadShape.Ps5, Touch(Make("ps5", P(308, 110, 12), P(335, 83, 12), P(283, 83, 12), P(308, 58, 12),
-                P(114, 44, 7), P(200, 131, 8), P(281, 44, 7), P(87, 22, 14), P(305, 22, 14),
-                P(87, 62, 9), P(87, 102, 9), P(66, 82, 9), P(107, 82, 9), P(200, 152, 6), P(137, 127, 25), P(255, 127, 25)), 127, 22, 145, 73) },
-            { PadShape.Xbox, Make("xbox", P(294, 100, 12), P(319, 76, 12), P(269, 76, 12), P(294, 51, 12),
-                P(172, 76, 7), P(200, 41, 12), P(226, 76, 7), P(115, 12, 14), P(285, 12, 14),
-                P(151, 115, 8), P(151, 148, 8), P(134, 131, 8), P(169, 131, 8), P(200, 95, 6), P(106, 75, 25), P(245, 127, 25)) },
-            { PadShape.Xbox360, Make("x360", P(298, 98, 12), P(325, 73, 12), P(272, 73, 12), P(298, 48, 12),
-                P(163, 75, 7), P(200, 74, 18), P(237, 75, 7), P(105, 17, 14), P(295, 17, 14),
-                P(148, 110, 9), P(148, 144, 9), P(131, 127, 9), P(165, 127, 9), null, P(101, 72, 24), P(248, 127, 24)) },
-            { PadShape.SwitchPro, Make("pro", P(283, 90, 12), P(309, 66, 12), P(257, 66, 12), P(283, 43, 12),
-                P(145, 41, 7), P(213, 65, 7), P(232, 41, 7), P(95, 11, 14), P(295, 11, 14),
-                P(136, 94, 8), P(136, 129, 8), P(119, 111, 8), P(154, 111, 8), P(164, 65, 7), P(94, 64, 24), P(230, 111, 24)) },
-            { PadShape.JoyCon, Make("joycon", P(265, 77, 9), P(285, 61, 9), P(246, 61, 9), P(265, 42, 9),
-                P(146, 26, 6), P(252, 161, 8), P(242, 26, 6), P(125, 6, 12), P(265, 6, 12),
-                P(123, 102, 9), P(123, 136, 9), P(105, 119, 9), P(141, 119, 9), P(134, 161, 7), P(123, 59, 20), P(266, 120, 20)) },
-            { PadShape.EightBitDo, Make("8bitdo", P(287, 90, 12), P(312, 66, 12), P(262, 66, 12), P(287, 43, 12),
-                P(165, 65, 7), P(191, 38, 10), P(215, 65, 7), P(82, 10, 14), P(292, 10, 14),
-                P(142, 95, 8), P(142, 130, 8), P(125, 112, 8), P(160, 112, 8), P(190, 81, 6), P(92, 65, 25), P(239, 111, 25)) },
-            { PadShape.GameSir, Make("gamesir", P(295, 85, 12), P(319, 62, 12), P(271, 62, 12), P(295, 40, 12),
-                P(178, 61, 7), P(202, 35, 10), P(226, 61, 7), P(115, 10, 14), P(282, 10, 14),
-                P(154, 92, 8), P(154, 126, 8), P(136, 109, 8), P(171, 109, 8), P(202, 130, 6), P(109, 60, 25), P(252, 107, 25)) },
+            // Steam's controller drawings; spots in the 395-wide trimmed drawing.
+            { PadShape.Ps4, Touch(Make("ps4", P(320, 102, 13), P(350, 74, 13), P(292, 74, 13), P(320, 44, 13),
+                P(117, 32, 6), P(197, 130, 9), P(280, 32, 6), P(70, 8, 14), P(325, 8, 14),
+                P(74, 48, 10), P(74, 100, 10), P(52, 74, 10), P(97, 74, 10), null, P(135, 130, 28), P(260, 130, 28)), 133, 12, 130, 75) },
+            { PadShape.Ps5, Touch(Make("ps5", P(322, 96, 13), P(350, 70, 13), P(296, 70, 13), P(322, 43, 13),
+                P(106, 28, 6), P(192, 128, 9), P(288, 28, 6), P(70, 10, 14), P(325, 10, 14),
+                P(74, 45, 10), P(74, 95, 10), P(50, 70, 10), P(98, 70, 10), P(198, 146, 6), P(133, 120, 28), P(255, 120, 28)), 122, 5, 150, 75) },
+            { PadShape.Ps3, Make("ps3", P(315, 127, 14), P(348, 96, 14), P(283, 96, 14), P(315, 63, 14),
+                P(160, 95, 7), P(197, 116, 9), P(235, 95, 7), P(83, 10, 14), P(312, 10, 14),
+                P(79, 73, 10), P(79, 117, 10), P(55, 95, 10), P(102, 95, 10), null, P(138, 155, 28), P(257, 155, 28)) },
+            { PadShape.Xbox, Make("xbox", P(300, 105, 13), P(327, 78, 13), P(272, 78, 13), P(300, 50, 13),
+                P(168, 75, 8), P(198, 38, 13), P(227, 75, 8), P(95, 22, 14), P(300, 22, 14),
+                P(143, 120, 9), P(143, 157, 9), P(125, 138, 9), P(162, 138, 9), P(198, 97, 6), P(95, 75, 28), P(250, 135, 28)) },
+            { PadShape.Xbox360, Make("x360", P(300, 105, 13), P(327, 78, 13), P(272, 78, 13), P(300, 50, 13),
+                P(168, 75, 8), P(198, 38, 13), P(227, 75, 8), P(95, 22, 14), P(300, 22, 14),
+                P(143, 120, 9), P(143, 157, 9), P(125, 138, 9), P(162, 138, 9), null, P(95, 75, 28), P(250, 135, 28)) },
+            { PadShape.SwitchPro, Make("pro", P(300, 108, 13), P(332, 83, 13), P(270, 83, 13), P(300, 57, 13),
+                P(148, 52, 7), P(222, 82, 8), P(245, 52, 7), P(70, 15, 14), P(325, 15, 14),
+                P(136, 117, 9), P(136, 158, 9), P(116, 137, 9), P(157, 137, 9), P(168, 82, 7), P(88, 78, 30), P(250, 135, 30)) },
+            { PadShape.JoyCon, Make("joycon", P(328, 128, 13), P(357, 102, 13), P(298, 102, 13), P(328, 73, 13),
+                P(140, 43, 7), P(308, 272, 9), P(290, 43, 8), P(60, 10, 14), P(335, 10, 14),
+                P(67, 175, 12), P(67, 232, 12), P(38, 205, 12), P(97, 205, 12), P(88, 272, 8), P(66, 100, 28), P(328, 203, 28)) },
+            { PadShape.JoyConLeft, Make("joyconl", P(212, 145, 12), P(240, 115, 12), P(182, 115, 12), P(212, 85, 12),
+                null, null, P(45, 38, 6), P(110, 8, 14), P(265, 8, 14),
+                null, null, null, null, P(284, 93, 9), P(102, 115, 30), null) },
+            { PadShape.JoyConRight, Make("joyconr", P(288, 147, 12), P(318, 117, 12), P(260, 117, 12), P(288, 87, 12),
+                null, P(110, 93, 9), P(348, 78, 7), P(128, 8, 14), P(285, 8, 14),
+                null, null, null, null, null, P(185, 112, 30), null) },
+            { PadShape.SteamController, Make("steam", P(240, 162, 11), P(262, 138, 11), P(218, 138, 11), P(240, 115, 11),
+                P(163, 78, 7), P(198, 72, 14), P(230, 78, 7), P(70, 20, 14), P(325, 20, 14),
+                P(90, 52, 11), P(90, 105, 11), P(62, 78, 11), P(117, 78, 11), null, P(152, 145, 24), P(305, 78, 40)) },
+            { PadShape.EightBitDo, Generic("8bitdo") },
+            { PadShape.GameSir, Generic("gamesir") },
         };
+
+        private static Layout_ Generic(string file)
+        {
+            return Make(file, P(297, 92, 11), P(318, 70, 11), P(275, 70, 11), P(297, 48, 11),
+                P(166, 72, 7), P(197, 70, 14), P(228, 72, 7), P(90, 10, 14), P(305, 10, 14),
+                P(145, 115, 9), P(145, 150, 9), P(127, 132, 9), P(163, 132, 9), null, P(98, 72, 28), P(250, 135, 28));
+        }
 
         private static Layout_ Touch(Layout_ l, float x, float y, float w, float h) { l.Touchpad = new[] { x, y, w, h }; return l; }
 
@@ -76,6 +92,28 @@ namespace PadSwitch
             catch (Exception) { img = null; }
             Photos[file] = img;
             return img;
+        }
+
+        // Every pad with every button pressed, to check the spots against the photos.
+        public static void PreviewAll(string output)
+        {
+            PadShape[] all = (PadShape[])Enum.GetValues(typeof(PadShape));
+            using (Bitmap bmp = new Bitmap(4 * 330, ((all.Length + 3) / 4) * 230))
+            using (Graphics g = Graphics.FromImage(bmp))
+            {
+                g.Clear(Theme.Back);
+                for (int i = 0; i < all.Length; i++)
+                {
+                    PadPicture pic = new PadPicture();
+                    pic.shape = all[i];
+                    pic.state = new PadState { Buttons = 0x1FFFFF & ~((1u << 7) | (1u << 8)), LT = 32767, RT = 16000, LX = 30000, RY = -30000 };
+                    g.TranslateTransform((i % 4) * 330, (i / 4) * 230);
+                    pic.Draw(g, new Size(320, 220));
+                    g.ResetTransform();
+                    g.DrawString(all[i].ToString(), SystemFonts.DefaultFont, Brushes.Red, (i % 4) * 330 + 4, (i / 4) * 230 + 2);
+                }
+                bmp.Save(output);
+            }
         }
 
         public static bool HasPhoto(PadShape shape) { return Photo(Layouts[shape].File) != null; }
@@ -103,9 +141,10 @@ namespace PadSwitch
 
         private bool On(int button) { return (state.Buttons & (1u << button)) != 0; }
 
-        protected override void OnPaint(PaintEventArgs e)
+        protected override void OnPaint(PaintEventArgs e) { Draw(e.Graphics, ClientSize); }
+
+        private void Draw(Graphics g, Size ClientSize)
         {
-            Graphics g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.InterpolationMode = InterpolationMode.HighQualityBicubic;
             g.PixelOffsetMode = PixelOffsetMode.HighQuality;

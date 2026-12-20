@@ -385,6 +385,7 @@ namespace PadSwitch
         {
             public uint Id;
             public IntPtr Handle;
+            public XusbPad Xusb; // Xbox pads: both triggers read apart from the driver
             public string Key, Name, CalibrationKey, Note = "";
             public Calibration Calibration;
             public Remap Remap;
@@ -736,7 +737,7 @@ namespace PadSwitch
         {
             if (p.Measuring == null) return;
             if (p.Measuring.EndsAt < 0) p.Measuring.EndsAt = now + 1500;
-            p.Measuring.Add(Sdl.Read(p.Handle));
+            p.Measuring.Add(ReadPad(p));
             if (now < p.Measuring.EndsAt) return;
             string problem;
             Calibration c = p.Measuring.Finish(out problem);
@@ -929,6 +930,7 @@ namespace PadSwitch
             foreach (Pad p in pads.Values)
             {
                 try { Release(p); } catch (Exception) { }
+                if (p.Xusb != null) p.Xusb.Dispose();
                 if (started && p.Handle != IntPtr.Zero) Sdl.SDL_CloseGamepad(p.Handle);
             }
             pads.Clear();
@@ -938,10 +940,23 @@ namespace PadSwitch
             timeEndPeriod(1);
         }
 
+        // SDL's reading, with the triggers taken from the Xbox driver when there is one: through
+        // RawInput both triggers share one axis and cancel out when pressed together.
+        private static PadState ReadPad(Pad p)
+        {
+            PadState s = Sdl.Read(p.Handle);
+            if (p.Xusb != null && p.Xusb.Read())
+            {
+                s.LT = (short)(p.Xusb.Raw[13] * 32767 / 255);
+                s.RT = (short)(p.Xusb.Raw[14] * 32767 / 255);
+            }
+            return s;
+        }
+
         private void Forward(Pad p, long now)
         {
             if (p.Virtual == null) return;
-            PadState s = Sdl.Read(p.Handle);
+            PadState s = ReadPad(p);
             if (p.Calibration != null) s = p.Calibration.Apply(s);
             if (p.Remap != null) s = p.Remap.Apply(s);
             // Motion goes only to a virtual PS4 pad, and only while the option is on. Once a pad has
@@ -1007,7 +1022,7 @@ namespace PadSwitch
         // Button presses are what link a pad to its WGI battery reading.
         private void NotePress(Pad p)
         {
-            PadState s = Sdl.Read(p.Handle);
+            PadState s = ReadPad(p);
             uint bits = s.Buttons;
             PadState shown = p.Calibration != null ? p.Calibration.Apply(s) : s;
             float[] motion = null;
@@ -1100,6 +1115,7 @@ namespace PadSwitch
                     orphans[p.Key] = new Orphan { Pad = p.Virtual, Until = Clock.Now + 5000 };
                     p.Virtual = null;
                 }
+                if (p.Xusb != null) p.Xusb.Dispose();
                 Sdl.SDL_CloseGamepad(p.Handle);
                 pads.Remove(p.Id);
                 lock (gate) { live.Remove(p.Id); liveMotion.Remove(p.Id); }
@@ -1125,6 +1141,7 @@ namespace PadSwitch
                 p.Product = Sdl.SDL_GetGamepadProductForID(id);
                 p.CanConvert = chain != null; // unknown origin could be a virtual pad
                 p.HasMotion = Sdl.EnableMotion(handle);
+                if (!isVirtual || TestSource != null) p.Xusb = XusbPad.Open(path);
                 p.Nodes = DeviceTree.NodesToHide(chain);
                 p.Gip = GipAddress(chain);
                 // The parent node carries the pad's own address, so pads are not mixed up.
