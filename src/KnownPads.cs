@@ -2,7 +2,7 @@ using System;
 
 namespace PadSwitch
 {
-    internal enum PadShape { Xbox, Xbox360, Ps4, Ps5, SwitchPro, JoyCon, EightBitDo, GameSir }
+    internal enum PadShape { Xbox, Xbox360, Ps4, Ps5, SwitchPro, JoyCon, EightBitDo, GameSir, Ps3, JoyConLeft, JoyConRight, SteamController }
 
     // Pads PadSwitch recognises, for their picture and name: by USB id first, then by the
     // name SDL gives, then by SDL's type. Anything else gets the usual Xbox picture.
@@ -16,9 +16,10 @@ namespace PadSwitch
             public Entry(ushort v, ushort p, string n, PadShape s) { Vendor = v; Product = p; Name = n; Shape = s; }
         }
 
-        private const ushort Sony = 0x054C, Microsoft = 0x045E, Nintendo = 0x057E;
+        private const ushort Sony = 0x054C, Microsoft = 0x045E, Nintendo = 0x057E, Valve = 0x28DE;
 
         private static readonly Entry[] All = {
+            new Entry(Sony, 0x0268, "DualShock 3", PadShape.Ps3),
             new Entry(Sony, 0x05C4, "DualShock 4", PadShape.Ps4),
             new Entry(Sony, 0x09CC, "DualShock 4 v2", PadShape.Ps4),
             new Entry(Sony, 0x0BA0, "DualShock 4 (USB adapter)", PadShape.Ps4),
@@ -35,9 +36,12 @@ namespace PadSwitch
             new Entry(Microsoft, 0x0B12, "Xbox Series X|S", PadShape.Xbox),
             new Entry(Microsoft, 0x0B13, "Xbox Series X|S", PadShape.Xbox),
             new Entry(Nintendo, 0x2009, "Switch Pro Controller", PadShape.SwitchPro),
-            new Entry(Nintendo, 0x2006, "Joy-Con (L)", PadShape.JoyCon),
-            new Entry(Nintendo, 0x2007, "Joy-Con (R)", PadShape.JoyCon),
+            new Entry(Nintendo, 0x2006, "Joy-Con (L)", PadShape.JoyConLeft),
+            new Entry(Nintendo, 0x2007, "Joy-Con (R)", PadShape.JoyConRight),
             new Entry(Nintendo, 0x2008, "Joy-Con (L+R)", PadShape.JoyCon),
+            new Entry(Valve, 0x1102, "Steam Controller", PadShape.SteamController),
+            new Entry(Valve, 0x1142, "Steam Controller (wireless)", PadShape.SteamController),
+            new Entry(Valve, 0x1106, "Steam Controller (Bluetooth)", PadShape.SteamController),
         };
 
         public static int Count { get { return All.Length; } }
@@ -57,11 +61,15 @@ namespace PadSwitch
             if (e != null) return e.Shape;
             if (Has(name, "8BitDo") && Has(name, "Ultimate")) return PadShape.EightBitDo;
             if (Has(name, "GameSir")) return PadShape.GameSir;
+            if (Has(name, "Steam Controller")) return PadShape.SteamController;
+            if (sdlType == 8) return PadShape.JoyConLeft;
+            if (sdlType == 9) return PadShape.JoyConRight;
             if (Has(name, "Joy-Con")) return PadShape.JoyCon;
             if (sdlType == 6) return PadShape.Ps5;
-            if (sdlType == 4 || sdlType == 5) return PadShape.Ps4;
+            if (sdlType == 4) return PadShape.Ps3;
+            if (sdlType == 5) return PadShape.Ps4;
             if (sdlType == 7) return PadShape.SwitchPro;
-            if (sdlType >= 8 && sdlType <= 10) return PadShape.JoyCon;
+            if (sdlType == 10) return PadShape.JoyCon;
             if (sdlType == 2) return PadShape.Xbox360;
             return PadShape.Xbox;
         }

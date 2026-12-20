@@ -31,7 +31,8 @@ and get past the <b>4-pad XInput limit</b>, in one simple window.
 - **Profile shortcuts:** a keyboard shortcut (like Ctrl+Alt+1) or a pad button combination (two or more buttons). Works while PadSwitch is in the background; press it again to turn the profile off and go back to the setup before.
 - **Pause:** the Pause button stops all conversion and shows the original pads without closing PadSwitch; Resume brings your setup back.
 - **Motion (gyro):** the motion of PS4, PS5 and other pads with a sensor reaches the virtual PS4 pad, with a live test in the settings and a switch to turn it off.
-- **Real picture of each pad:** PS4, PS5, Xbox, Xbox 360, Switch Pro, Joy-Con, 8BitDo, GameSir. Pressed buttons light up green in their place, and the whole card lights up so you know which number it is.
+- **A drawing of each pad:** Steam-style drawings for PS3, PS4, PS5, Xbox, Xbox 360, Switch Pro, Joy-Con (pair, left or right), Steam Controller, and a general one for other pads. Pressed buttons light up green in their place, and the whole card lights up so you know which number it is.
+- **Both triggers on every Xbox pad:** pressing LT and RT together reads correctly on all Xbox pads, wired or with the wireless adapter, even past four pads.
 - **Stick calibration:** fixes stick drift.
 - **Button remapping:** swap buttons, turn a trigger into a button, or swap the sticks.
 - **Rumble:** turn it off or set its strength per pad.
@@ -48,7 +49,7 @@ and get past the <b>4-pad XInput limit</b>, in one simple window.
 Restart the PC after installing ViGEmBus and HidHide.
 
 ### Install and use
-1. Download the latest `PadSwitch-v1.2.zip` from [Releases](../../releases/latest).
+1. Download the latest `PadSwitch-v1.3.zip` from [Releases](../../releases/latest).
 2. Unzip it anywhere.
 3. Run `PadSwitch.exe` and pick **Xbox** or **PS4** for each pad.
 4. Turn on **Hide converted original pads** so pads are not doubled in games.
@@ -74,7 +75,7 @@ build.cmd
 ```
 Then put an x64 `SDL3.dll` next to `PadSwitch.exe` (from [SDL releases](https://github.com/libsdl-org/SDL/releases)).
 
-Self-tests: `PadSwitch.exe --unittest out.txt` (logic only), `--selftest`, `--engine-test`, `--window-test` and `--crash-test` with an output file (need ViGEmBus, `--crash-test` also HidHide; close PadSwitch first).
+Self-tests: `PadSwitch.exe --unittest out.txt` (logic only), `--selftest`, `--engine-test`, `--trigger-test`, `--window-test` and `--crash-test` with an output file (need ViGEmBus, `--crash-test` also HidHide; close PadSwitch first).
 
 ---
 
@@ -90,7 +91,8 @@ Self-tests: `PadSwitch.exe --unittest out.txt` (logic only), `--selftest`, `--en
 - **اختصار لكل بروفايل:** من الكيبورد (مثل Ctrl+Alt+1) أو من اليد (زرّان أو أكثر معًا). يعمل والبرنامج في الخلفية، والضغط عليه مرة ثانية يُطفئ البروفايل ويعيد ما كان قبله.
 - **إيقاف مؤقت:** زر «إيقاف» يوقف كل التحويل ويُظهر الأيادي الأصلية دون إغلاق البرنامج، و«تشغيل» يعيد إعدادك.
 - **الحركة (Gyro):** حركة يد سوني 4 و5 (وأيادٍ أخرى فيها حساس) تصل إلى يد PS4 الافتراضية، مع تجربة حيّة في الإعدادات وخيار لإيقافها.
-- **صورة حقيقية لكل يد:** سوني 4، سوني 5، Xbox، Xbox 360، Switch Pro، Joy-Con، 8BitDo، GameSir. الزر الذي تضغطه يضيء بالأخضر في مكانه، والبطاقة كلها تضيء لتعرف رقم اليد.
+- **رسمة لكل يد:** رسومات بأسلوب ستيم لسوني 3 و4 و5، وXbox، وXbox 360، وSwitch Pro، وJoy-Con (زوج أو يسار أو يمين)، وSteam Controller، ورسمة عامة لباقي الأيادي. الزر الذي تضغطه يضيء بالأخضر في مكانه، والبطاقة كلها تضيء لتعرف رقم اليد.
+- **الزنادان معًا في كل يد Xbox:** الضغط على LT وRT معًا يُقرأ صحيحًا في كل أيادي Xbox، بالسلك أو بالمستقبل اللاسلكي، حتى بعد اليد الرابعة.
 - **معايرة العصا:** تصحّح انحراف العصا.
 - **تعيين الأزرار:** بدّل أي زر بآخر، أو حوّل زنادًا إلى زر، أو بدّل العصوين.
 - **الاهتزاز:** أوقفه أو اختر قوته لكل يد.
@@ -107,7 +109,7 @@ Self-tests: `PadSwitch.exe --unittest out.txt` (logic only), `--selftest`, `--en
 بعد تثبيت ViGEmBus وHidHide، أعد تشغيل الكمبيوتر.
 
 ### التثبيت والاستخدام
-1. حمّل آخر نسخة من صفحة [Releases](../../releases/latest)، وهي ملف `PadSwitch-v1.2.zip`.
+1. حمّل آخر نسخة من صفحة [Releases](../../releases/latest)، وهي ملف `PadSwitch-v1.3.zip`.
 2. فك الضغط في أي مجلد.
 3. شغّل `PadSwitch.exe`، ثم اختر **Xbox** أو **PS4** لكل يد.
 4. فعّل **إخفاء الأيدي الأصلية** حتى لا تتكرر اليد في الألعاب.

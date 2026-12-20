@@ -24,6 +24,9 @@ freely, subject to the following restrictions:
 3. This notice may not be removed or altered from any source distribution.
 ```
 
+## Controller drawings
+The pad drawings in `src/pads/` come from Steam's controller configuration images by Valve Corporation, trimmed and resized. Controller names and logos belong to their owners. PadSwitch is not made by or affiliated with Valve, Sony, Microsoft or Nintendo.
+
 ## Drivers used but not included
 PadSwitch talks to these drivers when they are installed. They are not part of this repository or the release; users install them from their own pages.
 

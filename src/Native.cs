@@ -92,6 +92,9 @@ namespace PadSwitch
             return ids;
         }
 
+        public static bool GameInput = false;
+        public static Dictionary<string, string> ExtraHints = new Dictionary<string, string>(); // probes only
+
         public static void Start()
         {
             SDL_SetMainReady();
@@ -101,9 +104,10 @@ namespace PadSwitch
             // RawInput exposes a device path and is not limited to four pads.
             SDL_SetHint("SDL_JOYSTICK_RAWINPUT", "1");
             SDL_SetHint("SDL_JOYSTICK_WGI", "0");
-            SDL_SetHint("SDL_JOYSTICK_GAMEINPUT", "0");
+            SDL_SetHint("SDL_JOYSTICK_GAMEINPUT", GameInput ? "1" : "0");
             // Full Sony reports: needed for the battery level over Bluetooth.
             SDL_SetHint("SDL_JOYSTICK_ENHANCED_REPORTS", "1");
+            foreach (KeyValuePair<string, string> h in ExtraHints) SDL_SetHint(h.Key, h.Value);
             if (!SDL_Init(InitGamepad)) throw new InvalidOperationException("SDL: " + Utf8(SDL_GetError()));
             SDL_SetGamepadEventsEnabled(false);
             SDL_SetJoystickEventsEnabled(false);
