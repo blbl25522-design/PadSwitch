@@ -386,6 +386,8 @@ namespace PadSwitch
             public uint Id;
             public IntPtr Handle;
             public XusbPad Xusb; // Xbox pads: both triggers read apart from the driver
+            public string XusbWhy = "", Path = "";
+            public bool BothTriggers; // LT and RT seen pressed together
             public string Key, Name, CalibrationKey, Note = "";
             public Calibration Calibration;
             public Remap Remap;
@@ -942,15 +944,55 @@ namespace PadSwitch
 
         // SDL's reading, with the triggers taken from the Xbox driver when there is one: through
         // RawInput both triggers share one axis and cancel out when pressed together.
-        private static PadState ReadPad(Pad p)
+        private PadState ReadPad(Pad p)
         {
             PadState s = Sdl.Read(p.Handle);
             if (p.Xusb != null && p.Xusb.Read())
             {
+                if (!p.Xusb.Agrees(s.LX, s.RX))
+                {
+                    p.Xusb.Dispose();
+                    p.Xusb = null;
+                    p.XusbWhy += " | dropped: sticks did not match";
+                    reportDue = true;
+                    return s;
+                }
                 s.LT = (short)(p.Xusb.Raw[13] * 32767 / 255);
                 s.RT = (short)(p.Xusb.Raw[14] * 32767 / 255);
             }
+            if (!p.BothTriggers && s.LT > 3000 && s.RT > 3000) { p.BothTriggers = true; reportDue = true; }
             return s;
+        }
+
+        private bool reportDue;
+        public static bool ReportInTests;
+        public static string PadReport = System.IO.Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"PadSwitch\pads.txt");
+
+        // A plain text list of the pads and how each one is read, for bug reports.
+        private void WriteReport()
+        {
+            reportDue = false;
+            if (TestSource != null && !ReportInTests) return;
+            try
+            {
+                StringBuilder b = new StringBuilder();
+                b.AppendLine("PadSwitch " + typeof(Engine).Assembly.GetName().Version + " pad report, " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
+                b.AppendLine("Windows " + Environment.OSVersion.Version + ", pads: " + pads.Count);
+                int n = 1;
+                foreach (Pad p in pads.Values.OrderBy(x => x.Id))
+                {
+                    b.AppendLine();
+                    b.AppendLine(n++ + ". " + p.Name + "  VID " + p.Vendor.ToString("X4") + " PID " + p.Product.ToString("X4") + "  SDL type " + p.Type + "  mode " + ModeFor(p));
+                    b.AppendLine("   path: " + p.Path);
+                    b.AppendLine("   triggers from Xbox driver: " + (p.Xusb != null ? "yes" : "no"));
+                    b.AppendLine("   LT+RT seen pressed together: " + (p.BothTriggers ? "yes" : "not yet"));
+                    b.AppendLine("   search: " + p.XusbWhy);
+                }
+                System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(PadReport));
+                System.IO.File.WriteAllText(PadReport, b.ToString(), new UTF8Encoding(false));
+            }
+            catch (Exception) { }
         }
 
         private void Forward(Pad p, long now)
@@ -1119,6 +1161,7 @@ namespace PadSwitch
                 Sdl.SDL_CloseGamepad(p.Handle);
                 pads.Remove(p.Id);
                 lock (gate) { live.Remove(p.Id); liveMotion.Remove(p.Id); }
+                reportDue = true;
             }
             DropOrphans(false);
             foreach (Pad p in pads.Values.Where(x => x.WaitingForBus && Clock.Now >= x.RetryAt).ToList()) ApplyMode(p, ModeFor(p));
@@ -1141,7 +1184,9 @@ namespace PadSwitch
                 p.Product = Sdl.SDL_GetGamepadProductForID(id);
                 p.CanConvert = chain != null; // unknown origin could be a virtual pad
                 p.HasMotion = Sdl.EnableMotion(handle);
-                if (!isVirtual || TestSource != null) p.Xusb = XusbPad.Open(path);
+                p.Path = path;
+                if (!isVirtual || TestSource != null) p.Xusb = XusbPad.Open(path, out p.XusbWhy);
+                reportDue = true;
                 p.Nodes = DeviceTree.NodesToHide(chain);
                 p.Gip = GipAddress(chain);
                 // The parent node carries the pad's own address, so pads are not mixed up.
@@ -1189,6 +1234,7 @@ namespace PadSwitch
                 list.Add(info);
             }
             lock (gate) snapshot = list;
+            if (reportDue) WriteReport();
         }
 
         public void Dispose()
