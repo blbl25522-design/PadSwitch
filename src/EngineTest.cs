@@ -714,6 +714,10 @@ namespace PadSwitch
                 {
                     for (int i = 0; i < 6; i++) made.Add(bus.Plug(PadMode.Xbox));
                     Thread.Sleep(1500);
+                    string realReport = Engine.PadReport;
+                    Engine.PadReport = Path.Combine(Path.GetTempPath(), "padswitch-pads-test.txt");
+                    Engine.ReportInTests = true;
+                    if (File.Exists(Engine.PadReport)) File.Delete(Engine.PadReport);
                     engine = new Engine();
                     engine.UseSavedCalibration = false;
                     engine.TestSource = path => path.IndexOf("PID_028E", StringComparison.OrdinalIgnoreCase) >= 0;
@@ -740,6 +744,12 @@ namespace PadSwitch
                         return good == found.Count;
                     }, 6000);
                     Check("Both triggers pressed together read apart on every Xbox pad, past four", found != null && good == found.Count && good >= 6, detail);
+                    Thread.Sleep(1500);
+                    string rep = File.Exists(Engine.PadReport) ? File.ReadAllText(Engine.PadReport) : "";
+                    int fromDriver = System.Text.RegularExpressions.Regex.Matches(rep, "triggers from Xbox driver: yes").Count, together = System.Text.RegularExpressions.Regex.Matches(rep, "pressed together: yes").Count;
+                    Check("Pad report lists every Xbox pad, read from the driver, with both triggers seen together", fromDriver >= 6 && together >= 6, fromDriver + " / " + together);
+                    Engine.PadReport = realReport;
+                    Engine.ReportInTests = false;
                     engine.Dispose();
                     engine = null;
                     foreach (VirtualPad v in made) v.Dispose();

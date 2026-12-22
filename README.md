@@ -49,7 +49,7 @@ and get past the <b>4-pad XInput limit</b>, in one simple window.
 Restart the PC after installing ViGEmBus and HidHide.
 
 ### Install and use
-1. Download the latest `PadSwitch-v1.3.zip` from [Releases](../../releases/latest).
+1. Download the latest `PadSwitch-v1.3.1.zip` from [Releases](../../releases/latest).
 2. Unzip it anywhere.
 3. Run `PadSwitch.exe` and pick **Xbox** or **PS4** for each pad.
 4. Turn on **Hide converted original pads** so pads are not doubled in games.
@@ -74,6 +74,8 @@ No SDK needed. The C# compiler and the Windows Runtime metadata ship with Window
 build.cmd
 ```
 Then put an x64 `SDL3.dll` next to `PadSwitch.exe` (from [SDL releases](https://github.com/libsdl-org/SDL/releases)).
+
+Pad report: PadSwitch writes `%LOCALAPPDATA%\PadSwitch\pads.txt` with every pad and how it is read; attach it when reporting a pad problem.
 
 Self-tests: `PadSwitch.exe --unittest out.txt` (logic only), `--selftest`, `--engine-test`, `--trigger-test`, `--window-test` and `--crash-test` with an output file (need ViGEmBus, `--crash-test` also HidHide; close PadSwitch first).
 
@@ -109,7 +111,7 @@ Self-tests: `PadSwitch.exe --unittest out.txt` (logic only), `--selftest`, `--en
 بعد تثبيت ViGEmBus وHidHide، أعد تشغيل الكمبيوتر.
 
 ### التثبيت والاستخدام
-1. حمّل آخر نسخة من صفحة [Releases](../../releases/latest)، وهي ملف `PadSwitch-v1.3.zip`.
+1. حمّل آخر نسخة من صفحة [Releases](../../releases/latest)، وهي ملف `PadSwitch-v1.3.1.zip`.
 2. فك الضغط في أي مجلد.
 3. شغّل `PadSwitch.exe`، ثم اختر **Xbox** أو **PS4** لكل يد.
 4. فعّل **إخفاء الأيدي الأصلية** حتى لا تتكرر اليد في الألعاب.

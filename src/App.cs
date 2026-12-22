@@ -10,7 +10,7 @@ using System.Threading;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("PadSwitch")]
-[assembly: AssemblyVersion("1.3.0.0")]
+[assembly: AssemblyVersion("1.3.1.0")]
 
 namespace PadSwitch
 {
@@ -1218,6 +1218,13 @@ namespace PadSwitch
                 && KnownPads.ShapeOf(0x057E, 0x2006, 8) == PadShape.JoyConLeft && KnownPads.ShapeOf(0x057E, 0x2007, 9) == PadShape.JoyConRight
                 && KnownPads.ShapeOf(0x045E, 0x0B12, 3) == PadShape.Xbox && KnownPads.ShapeOf(0x2DC8, 0x3106, 1) == PadShape.Xbox
                 && KnownPads.NameOf(0x054C, 0x0DF2) == "DualSense Edge", "");
+            XusbPad xt = XusbPad.ForTest();
+            BitConverter.GetBytes((short)30000).CopyTo(xt.Raw, 15);
+            bool same = true;
+            for (int i = 0; i < 200; i++) same &= xt.Agrees(29000, 0) && xt.Agrees(0, 0);
+            bool other = true;
+            for (int i = 0; i < 100; i++) other = xt.Agrees(-30000, 0);
+            Check("Xbox driver reading is kept while its sticks match SDL's, dropped when they keep disagreeing", same && !other, "");
             string realProfiles = ProfileStore.File_;
             string tempProfiles = Path.Combine(Path.GetTempPath(), "padswitch-profiles-test.txt");
             try
