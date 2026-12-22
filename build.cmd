@@ -11,7 +11,7 @@ if "%1"=="" (set OUT=PadSwitch.exe) else (set OUT=%1)
  "/r:%MD%\Windows.Foundation.winmd" "/r:%MD%\Windows.Gaming.winmd" "/r:%MD%\Windows.Devices.winmd" "/r:%MD%\Windows.System.winmd" ^
  "/r:%FW%\System.Runtime.dll" "/r:%FW%\System.Runtime.WindowsRuntime.dll" "/r:%FW%\System.Runtime.InteropServices.WindowsRuntime.dll" ^
  src\Native.cs src\Calibration.cs src\Settings.cs src\Remap.cs src\RemapDialog.cs src\WgiBattery.cs src\EngineTest.cs ^
- src\PadPicture.cs src\PadOptions.cs src\PadOptionsDialog.cs src\Startup.cs src\Profiles.cs src\ProfileDialog.cs src\ShortcutsDialog.cs src\Xusb.cs src\KnownPads.cs src\Engine.cs src\App.cs
+ src\PadPicture.cs src\PadOptions.cs src\PadOptionsDialog.cs src\Startup.cs src\Profiles.cs src\ProfileDialog.cs src\ShortcutsDialog.cs src\Xusb.cs src\DriverCheck.cs src\KnownPads.cs src\Engine.cs src\App.cs
 if errorlevel 1 exit /b 1
 if not exist SDL3.dll echo Note: put SDL3.dll (x64, from https://github.com/libsdl-org/SDL/releases) next to PadSwitch.exe.
 exit /b 0

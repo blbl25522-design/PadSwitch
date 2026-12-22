@@ -137,7 +137,7 @@ namespace PadSwitch
     // Changes HidHide only while the user has the option on, and undoes only its own changes.
     internal sealed class HidHide
     {
-        private static readonly string Cli = Path.Combine(
+        public static readonly string Cli = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
             @"Nefarius Software Solutions\HidHide\x64\HidHideCLI.exe");
         private static readonly string Journal = Path.Combine(
@@ -323,7 +323,9 @@ namespace PadSwitch
                 HashSet<string> hidden = Parse(state, "--dev-hide");
                 string exe = System.Windows.Forms.Application.ExecutablePath;
                 List<string> remove = applied.Where(d => !wanted.Contains(d)).ToList();
-                List<string> add = wanted.Where(d => !applied.Contains(d) && !hidden.Contains(d)).ToList();
+                // Go by what HidHide really hides, not by our own record: if an earlier call failed,
+                // the pad is in the record but not hidden, and must be asked for again.
+                List<string> add = wanted.Where(d => !hidden.Contains(d)).ToList();
                 bool addApp = !Parse(state, "--app-reg").Contains(exe);
                 bool cloakOff = state.Contains("--cloak-off");
                 if (remove.Count == 0 && add.Count == 0 && !addApp && !cloakOff) return;
@@ -435,6 +437,29 @@ namespace PadSwitch
         private volatile bool stop, hideOriginals;
         private volatile string error = "", hideError = "";
         private VigemBus bus;
+        private int busSkip;
+
+        // Several ViGEmBus copies can be installed; when the one in use fails, try the others.
+        private VirtualPad PlugOnAnyBus(PadMode mode, ushort product)
+        {
+            int copies = Math.Max(1, DriverCheck.CountBuses());
+            Exception last = null;
+            for (int tries = 0; tries < copies; tries++)
+            {
+                try
+                {
+                    if (bus == null) bus = new VigemBus(busSkip);
+                    return bus.Plug(mode, product);
+                }
+                catch (Exception e)
+                {
+                    last = e;
+                    if (bus != null) { bus.Dispose(); bus = null; }
+                    busSkip = (busSkip + 1) % copies;
+                }
+            }
+            throw last;
+        }
         private WgiBattery wgi;
         public bool Persist; // only the window saves settings; tests leave them alone
         private PadMode defaultMode = PadMode.Original; // for pads the active profile does not name
@@ -768,8 +793,7 @@ namespace PadSwitch
             {
                 try
                 {
-                    if (bus == null) bus = new VigemBus();
-                    p.Virtual = bus.Plug(mode, uniqueIds && mode == PadMode.Ps4 ? FreeProduct() : (ushort)0);
+                    p.Virtual = PlugOnAnyBus(mode, uniqueIds && mode == PadMode.Ps4 ? FreeProduct() : (ushort)0);
                     p.Sent = false;
                     p.ExUsed = p.MotionFailed = false;
                     p.PluggedAt = Clock.Now;
@@ -828,7 +852,8 @@ namespace PadSwitch
             Guard(hidHide.Recover);
             while (!stop)
             {
-                hideSignal.WaitOne();
+                // After a failed HidHide call, try again shortly instead of waiting for a change.
+                hideSignal.WaitOne(hideError.Length > 0 ? 3000 : Timeout.Infinite);
                 if (stop) break;
                 HashSet<string> wanted;
                 lock (gate) wanted = hideWanted;
@@ -966,6 +991,7 @@ namespace PadSwitch
 
         private bool reportDue;
         public static bool ReportInTests;
+        public void ReportSoon() { reportDue = true; }
         public static string PadReport = System.IO.Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"PadSwitch\pads.txt");
 
@@ -979,6 +1005,9 @@ namespace PadSwitch
                 StringBuilder b = new StringBuilder();
                 b.AppendLine("PadSwitch " + typeof(Engine).Assembly.GetName().Version + " pad report, " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
                 b.AppendLine("Windows " + Environment.OSVersion.Version + ", pads: " + pads.Count);
+                DriverCheck.Result check = DriverCheck.Last;
+                if (check != null) foreach (string line in check.Report) b.AppendLine(line);
+                b.AppendLine("ViGEm bus in use: copy " + (busSkip + 1));
                 int n = 1;
                 foreach (Pad p in pads.Values.OrderBy(x => x.Id))
                 {

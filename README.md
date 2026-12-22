@@ -37,6 +37,7 @@ and get past the <b>4-pad XInput limit</b>, in one simple window.
 - **Button remapping:** swap buttons, turn a trigger into a button, or swap the sticks.
 - **Rumble:** turn it off or set its strength per pad.
 - **Light:** colour and brightness of the PS4 and PS5 light bar, and the brightness of the Xbox button.
+- **Driver check:** at start PadSwitch checks ViGEmBus (copies and version), HidHide and other pad tools, and shows one plain warning when something will get in the way.
 - **Interface:** Arabic and English, light and dark mode, and start with Windows.
 
 ### Requirements
@@ -49,7 +50,7 @@ and get past the <b>4-pad XInput limit</b>, in one simple window.
 Restart the PC after installing ViGEmBus and HidHide.
 
 ### Install and use
-1. Download the latest `PadSwitch-v1.3.1.zip` from [Releases](../../releases/latest).
+1. Download the latest `PadSwitch-v1.3.2.zip` from [Releases](../../releases/latest).
 2. Unzip it anywhere.
 3. Run `PadSwitch.exe` and pick **Xbox** or **PS4** for each pad.
 4. Turn on **Hide converted original pads** so pads are not doubled in games.
@@ -99,6 +100,7 @@ Self-tests: `PadSwitch.exe --unittest out.txt` (logic only), `--selftest`, `--en
 - **تعيين الأزرار:** بدّل أي زر بآخر، أو حوّل زنادًا إلى زر، أو بدّل العصوين.
 - **الاهتزاز:** أوقفه أو اختر قوته لكل يد.
 - **الإضاءة:** لون وسطوع شريط الإضاءة في يد سوني 4 و5، وسطوع زر Xbox.
+- **فحص التعريفات:** عند التشغيل يفحص PadSwitch تعريف ViGEmBus (عدد نسخه وإصداره) وHidHide والبرامج الأخرى للأيادي، ويُظهر تحذيرًا واحدًا واضحًا إذا وُجد ما يعطّل التحويل.
 - **الواجهة:** عربية وإنجليزية، ووضع فاتح وداكن، وخيار التشغيل مع ويندوز.
 
 ### المتطلبات
@@ -111,7 +113,7 @@ Self-tests: `PadSwitch.exe --unittest out.txt` (logic only), `--selftest`, `--en
 بعد تثبيت ViGEmBus وHidHide، أعد تشغيل الكمبيوتر.
 
 ### التثبيت والاستخدام
-1. حمّل آخر نسخة من صفحة [Releases](../../releases/latest)، وهي ملف `PadSwitch-v1.3.1.zip`.
+1. حمّل آخر نسخة من صفحة [Releases](../../releases/latest)، وهي ملف `PadSwitch-v1.3.2.zip`.
 2. فك الضغط في أي مجلد.
 3. شغّل `PadSwitch.exe`، ثم اختر **Xbox** أو **PS4** لكل يد.
 4. فعّل **إخفاء الأيدي الأصلية** حتى لا تتكرر اليد في الألعاب.
