@@ -207,8 +207,12 @@ namespace PadSwitch
 
         public static volatile bool TestMissing; // tests: act as if ViGEmBus were not running
 
-        public VigemBus()
+        public VigemBus() : this(0) { }
+
+        // skip: how many working buses to pass over, to try another copy when one fails.
+        public VigemBus(int skip)
         {
+            int working = 0;
             if (TestMissing) throw new InvalidOperationException(L.T("تعذر الاتصال بـ ViGEmBus. تأكد من أنه مثبت ويعمل.", "Could not connect to ViGEmBus. Make sure it is installed and running."));
             Guid g = BusGuid;
             IntPtr set = SetupDiGetClassDevsW(ref g, IntPtr.Zero, IntPtr.Zero, 0x12);
@@ -233,7 +237,7 @@ namespace PadSwitch
                     finally { Marshal.FreeHGlobal(detail); }
                     if (handle == Invalid) continue;
                     byte[] version = Packet(8, 1);
-                    if (Io(Code(0x803, W), version, false) != 0) { CloseHandle(handle); handle = Invalid; }
+                    if (Io(Code(0x803, W), version, false) != 0 || working++ < skip) { CloseHandle(handle); handle = Invalid; }
                 }
             }
             finally { SetupDiDestroyDeviceInfoList(set); }

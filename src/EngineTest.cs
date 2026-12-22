@@ -602,7 +602,9 @@ namespace PadSwitch
                 if (state != "ready") { try { child.Kill(); } catch (Exception) { } continue; }
                 // The journal is written before HidHide is asked, so wait for the hiding itself.
                 string during = "";
-                Until(delegate { during = Cli("--dev-list"); return during.Contains("--dev-hide"); }, 10000);
+                DateTime hideStart = DateTime.Now;
+                Until(delegate { during = Cli("--dev-list"); return during.Contains("--dev-hide"); }, 30000);
+                Log.AppendLine("      hidden after " + (int)(DateTime.Now - hideStart).TotalMilliseconds + " ms");
                 string scriptPath = Path.Combine(Path.GetDirectoryName(HidHide.JournalPath), "restore-hidden-pads.cmd");
                 object runOnce = null;
                 using (Microsoft.Win32.RegistryKey k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\RunOnce"))

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
@@ -10,7 +10,7 @@ using System.Threading;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("PadSwitch")]
-[assembly: AssemblyVersion("1.3.1.0")]
+[assembly: AssemblyVersion("1.3.2.0")]
 
 namespace PadSwitch
 {
@@ -454,6 +454,10 @@ namespace PadSwitch
         public MainForm()
         {
             Text = "PadSwitch";
+            new System.Threading.Thread(delegate ()
+            {
+                try { DriverCheck.Run(HidHide.Cli); engine.ReportSoon(); } catch (Exception) { }
+            }) { IsBackground = true }.Start();
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch (Exception) { }
             AutoScaleDimensions = new SizeF(96, 96);
             AutoScaleMode = AutoScaleMode.Dpi;
@@ -1056,6 +1060,13 @@ namespace PadSwitch
                     "PadSwitch is paused: every pad works as itself and nothing is hidden. Press Resume to go back to your setup.");
                 return;
             }
+            string driverProblem = DriverCheck.Last == null ? "" : DriverCheck.WarningFor(DriverCheck.Last);
+            if (driverProblem.Length > 0 && error.Length == 0)
+            {
+                status.ForeColor = Theme.Amber;
+                status.Text = driverProblem;
+                return;
+            }
             if (shortcutProblem.Length > 0 && error.Length == 0)
             {
                 status.ForeColor = Theme.Amber;
@@ -1218,6 +1229,15 @@ namespace PadSwitch
                 && KnownPads.ShapeOf(0x057E, 0x2006, 8) == PadShape.JoyConLeft && KnownPads.ShapeOf(0x057E, 0x2007, 9) == PadShape.JoyConRight
                 && KnownPads.ShapeOf(0x045E, 0x0B12, 3) == PadShape.Xbox && KnownPads.ShapeOf(0x2DC8, 0x3106, 1) == PadShape.Xbox
                 && KnownPads.NameOf(0x054C, 0x0DF2) == "DualSense Edge", "");
+            DriverCheck.Result dc = new DriverCheck.Result { Buses = 1, Vigem = new Version(1, 22, 0) };
+            bool fine = DriverCheck.WarningFor(dc).Length == 0;
+            dc.Buses = 4; bool copies = DriverCheck.WarningFor(dc).Contains("4");
+            dc.Buses = 1; dc.Vigem = new Version(1, 17, 333); bool old = DriverCheck.WarningFor(dc).Contains("1.17.333");
+            dc.Tools.Add("Steam (Steam Input can convert pads again)"); bool steamQuiet = DriverCheck.WarningFor(dc).Contains("1.17.333");
+            dc.Tools.Add("DS4Windows"); bool tool = DriverCheck.WarningFor(dc).Contains("DS4Windows");
+            dc.Inverse = true; bool inverse = DriverCheck.WarningFor(dc).Contains("Inverse");
+            Check("Driver check warns about bus copies, an old ViGEmBus, other pad tools and HidHide Inverse (not about Steam)",
+                fine && copies && old && steamQuiet && tool && inverse, "");
             XusbPad xt = XusbPad.ForTest();
             BitConverter.GetBytes((short)30000).CopyTo(xt.Raw, 15);
             bool same = true;
@@ -1700,6 +1720,12 @@ namespace PadSwitch
                 if (args.Length == 2 && args[0] == "--selftest") return SelfTest.Run(args[1]);
                 if (args.Length == 2 && args[0] == "--probe") return SelfTest.Probe(args[1]);
                 if (args.Length == 2 && args[0] == "--trigger-test") return EngineTest.TriggerTest(args[1]);
+                if (args.Length == 2 && args[0] == "--driver-check")
+                {
+                    DriverCheck.Result r = DriverCheck.Run(HidHide.Cli);
+                    File.WriteAllText(args[1], string.Join(Environment.NewLine, r.Report.ToArray()) + Environment.NewLine + "Warning: " + r.Warning + Environment.NewLine, new UTF8Encoding(false));
+                    return 0;
+                }
                 if (args.Length == 3 && args[0] == "--trigger-probe") {
                     foreach (string kv in args[2].Split(',')) { string[] q = kv.Split('='); if (q.Length == 2) Sdl.ExtraHints[q[0]] = q[1]; }
                     return EngineTest.TriggerProbe(args[1], false);
