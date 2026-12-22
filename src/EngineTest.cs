@@ -704,6 +704,89 @@ namespace PadSwitch
             return 0;
         }
 
+        [DllImport("xinput1_4.dll", EntryPoint = "XInputGetState")] private static extern int XInputState(uint index, byte[] state);
+
+        // LX of the XInput slot, or null when the slot is empty.
+        private static short? SlotLX(int slot)
+        {
+            byte[] st = new byte[16];
+            return XInputState((uint)slot, st) == 0 ? (short?)BitConverter.ToInt16(st, 8) : null;
+        }
+
+        // Three pads become Xbox pads; the XInput slots must follow the player order, also after
+        // the order is turned around. Each source pad holds its own stick value, so the slot
+        // that shows it proves which pad sits there.
+        public static int OrderTest(string output)
+        {
+            List<VirtualPad> made = new List<VirtualPad>();
+            Engine engine = null;
+            string realOrder = PlayerOrderStore.File_;
+            PlayerOrderStore.File_ = Path.Combine(Path.GetTempPath(), "padswitch-order-test.txt");
+            if (File.Exists(PlayerOrderStore.File_)) File.Delete(PlayerOrderStore.File_);
+            Engine.SaveOrderInTests = true;
+            try
+            {
+                for (int i = 0; i < 4; i++)
+                    if (SlotLX(i).HasValue) { Log.AppendLine("SKIP  XInput slot " + (i + 1) + " is taken by another pad; unplug Xbox pads first"); return Finish(output); }
+                using (VigemBus bus = new VigemBus())
+                {
+                    short[] lx = { 9000, 18000, 27000 };
+                    for (int i = 0; i < 3; i++) made.Add(bus.Plug(PadMode.Ps4, TestProduct));
+                    Thread.Sleep(1500);
+                    Action hold = delegate { for (int i = 0; i < 3; i++) made[i].Submit(new PadState { LX = lx[i] }); };
+                    hold();
+                    engine = new Engine();
+                    engine.UseSavedCalibration = false;
+                    engine.TestSource = path => path.IndexOf("PID_09CC", StringComparison.OrdinalIgnoreCase) >= 0;
+                    engine.Start();
+                    List<PadInfo> found = null;
+                    Until(delegate { found = engine.Snapshot.Where(x => x.CanConvert && x.Type == 5).ToList(); return found.Count >= 3; }, 10000);
+                    Check("Engine finds the three pads", found != null && found.Count == 3, found == null ? "" : found.Count.ToString());
+                    if (found == null || found.Count != 3) return Finish(output);
+                    engine.ApplyProfile(PadProfile.All(PadMode.Xbox));
+                    // Which source pad (by its stick) sits in each slot, against the shown players.
+                    Func<List<string>, string> slotsMatch = delegate(List<string> keys)
+                    {
+                        hold();
+                        List<PadInfo> now = engine.Snapshot.Where(x => x.Type == 5).OrderBy(x => x.Player).ToList();
+                        string bad = "";
+                        for (int i = 0; i < keys.Count; i++)
+                        {
+                            PadInfo pi = now.FirstOrDefault(x => x.Key == keys[i]);
+                            short want = engine.LiveState(pi == null ? 0 : pi.Id).LX;
+                            short? got = SlotLX(i);
+                            if (pi == null || pi.Player != i + 1 || pi.Slot != i || !got.HasValue || Math.Abs(got.Value - want) > 300)
+                                bad += "player " + (i + 1) + ": shown " + (pi == null ? "-" : pi.Player + "/slot " + pi.Slot) + " stick " + want + " slot stick " + got + "; ";
+                        }
+                        return bad;
+                    };
+                    List<string> first = found.OrderBy(x => x.Id).Select(x => x.Key).ToList();
+                    engine.SetOrder(first);
+                    string why = "";
+                    bool ok1 = Until(delegate { why = slotsMatch(first); return why.Length == 0; }, 10000);
+                    Check("XInput slots follow the player order", ok1, why);
+                    List<string> back = new List<string>(first);
+                    back.Reverse();
+                    engine.SetOrder(back);
+                    bool ok2 = Until(delegate { why = slotsMatch(back); return why.Length == 0; }, 10000);
+                    Check("Turning the order around moves every pad to its new XInput slot", ok2, why);
+                    Check("The order is saved", File.Exists(PlayerOrderStore.File_) && File.ReadAllLines(PlayerOrderStore.File_).Take(3).SequenceEqual(back), "");
+                    engine.Dispose();
+                    engine = null;
+                    foreach (VirtualPad v in made) v.Dispose();
+                }
+            }
+            catch (Exception e) { Check("Unexpected error", false, e.ToString()); }
+            finally
+            {
+                if (engine != null) engine.Dispose();
+                try { if (File.Exists(PlayerOrderStore.File_)) File.Delete(PlayerOrderStore.File_); } catch (Exception) { }
+                PlayerOrderStore.File_ = realOrder;
+                Engine.SaveOrderInTests = false;
+            }
+            return Finish(output);
+        }
+
         // Six Xbox pads (more than XInput's four) each hold both triggers at their own levels;
         // the engine must see both triggers apart on every one of them.
         public static int TriggerTest(string output)

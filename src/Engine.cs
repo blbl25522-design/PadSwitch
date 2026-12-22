@@ -378,6 +378,8 @@ namespace PadSwitch
         public bool HasMotion;    // the pad has a gyro that SDL can read
         public ushort Vendor, Product;
         public string Key;        // stable id of the physical pad, for profiles
+        public int Player;        // 1, 2, 3... in the saved player order
+        public int Slot = -1;     // XInput slot (0-3) of its virtual Xbox pad, -1 when none
         public string Note = "";
     }
 
@@ -390,6 +392,8 @@ namespace PadSwitch
             public XusbPad Xusb; // Xbox pads: both triggers read apart from the driver
             public string XusbWhy = "", Path = "";
             public bool BothTriggers; // LT and RT seen pressed together
+            public int Slot = -1;       // XInput slot of its virtual Xbox pad
+            public int PlayerSent = -1; // player number last shown on the pad's own lights
             public string Key, Name, CalibrationKey, Note = "";
             public Calibration Calibration;
             public Remap Remap;
@@ -485,7 +489,7 @@ namespace PadSwitch
                     nodesByKey.Clear();
                     UpdateHidden();
                 }
-                else foreach (Pad p in pads.Values.OrderBy(x => x.Id).ToList()) ApplyMode(p, ModeFor(p));
+                else ApplyInOrder(pads.Values);
             });
         }
 
@@ -589,13 +593,62 @@ namespace PadSwitch
                     foreach (Pad p in pads.Values) Release(p);
                     DropOrphans(true);
                 }
-                foreach (Pad p in pads.Values.OrderBy(x => x.Id).ToList()) ApplyMode(p, ModeFor(p));
+                ApplyInOrder(pads.Values);
                 profile = pr.Id;
                 SaveSettings();
             }
         }
 
         public void SetHide(bool on) { Post(delegate { hideOriginals = on; UpdateHidden(); SaveSettings(); }); }
+
+        // ---------------------------------------------------------------- player order
+        // Pads named in the order come first, in that order; the rest follow as they were found.
+        // Virtual pads are plugged in this order, so XInput slots and the order DirectInput
+        // games list pads follow it too.
+        private List<string> order = PlayerOrderStore.Load();
+        public static bool SaveOrderInTests;
+
+        private int Rank(Pad p)
+        {
+            int i = order.FindIndex(k => string.Equals(k, p.Key, StringComparison.OrdinalIgnoreCase));
+            return i < 0 ? int.MaxValue : i;
+        }
+
+        private List<Pad> InOrder(IEnumerable<Pad> list) { return list.OrderBy(Rank).ThenBy(x => x.Id).ToList(); }
+
+        // Applies each pad's type in player order; a new virtual Xbox pad is given a moment
+        // to get its XInput slot before the next one is plugged, so the slots come out in order.
+        private void ApplyInOrder(IEnumerable<Pad> list)
+        {
+            foreach (Pad p in InOrder(list))
+            {
+                bool had = p.Virtual != null;
+                ApplyMode(p, ModeFor(p));
+                if (had || p.Virtual == null || p.Virtual.Mode != PadMode.Xbox) continue;
+                // XInput hands out slots in arrival order; a short gap keeps the arrivals in order.
+                long gap = Clock.Now + 400;
+                while (Clock.Now < gap && p.Virtual.XInputSlot() < 0) Thread.Sleep(15);
+            }
+        }
+
+        // keys: the pads in the wanted player order. Re-plugs the virtual pads in that order.
+        public void SetOrder(List<string> keys)
+        {
+            Post(delegate
+            {
+                List<string> next = new List<string>(keys);
+                foreach (string k in order) if (!next.Contains(k, StringComparer.OrdinalIgnoreCase)) next.Add(k);
+                order = next;
+                if (Persist || SaveOrderInTests)
+                {
+                    try { PlayerOrderStore.Save(order); }
+                    catch (Exception e) { error = L.T("تعذر حفظ ترتيب اللاعبين: ", "Could not save the player order: ") + e.Message; }
+                }
+                foreach (Pad p in pads.Values) Release(p);
+                DropOrphans(true);
+                if (!paused) ApplyInOrder(pads.Values);
+            });
+        }
 
         private void SaveSettings()
         {
@@ -1013,6 +1066,7 @@ namespace PadSwitch
                 {
                     b.AppendLine();
                     b.AppendLine(n++ + ". " + p.Name + "  VID " + p.Vendor.ToString("X4") + " PID " + p.Product.ToString("X4") + "  SDL type " + p.Type + "  mode " + ModeFor(p));
+                    b.AppendLine("   player " + (Rank(p) == int.MaxValue ? "(not ordered)" : (Rank(p) + 1).ToString()) + ", XInput slot " + (p.Slot >= 0 ? (p.Slot + 1).ToString() : "-"));
                     b.AppendLine("   path: " + p.Path);
                     b.AppendLine("   triggers from Xbox driver: " + (p.Xusb != null ? "yes" : "no"));
                     b.AppendLine("   LT+RT seen pressed together: " + (p.BothTriggers ? "yes" : "not yet"));
@@ -1077,6 +1131,12 @@ namespace PadSwitch
         }
 
         // The pad's wireless address: last part of its USB node, e.g. ...\01&00&0000014E3688ED7E
+        // Steam Input's virtual Xbox pad (Valve 28DE:11FF), which Steam makes from a real pad.
+        public static bool IsSteamVirtual(ushort vendor, ushort product, string name)
+        {
+            return (vendor == 0x28DE && product == 0x11FF) || (name != null && name.IndexOf("Steam Virtual Gamepad", StringComparison.OrdinalIgnoreCase) >= 0);
+        }
+
         public static string GipAddress(List<string> chain)
         {
             if (chain == null) return null;
@@ -1194,6 +1254,7 @@ namespace PadSwitch
             }
             DropOrphans(false);
             foreach (Pad p in pads.Values.Where(x => x.WaitingForBus && Clock.Now >= x.RetryAt).ToList()) ApplyMode(p, ModeFor(p));
+            List<Pad> fresh = new List<Pad>();
             foreach (uint id in present)
             {
                 if (pads.ContainsKey(id)) continue;
@@ -1201,6 +1262,8 @@ namespace PadSwitch
                 bool isVirtual;
                 List<string> chain = DeviceTree.Chain(DeviceTree.InstanceId(path), out isVirtual);
                 if (isVirtual && (TestSource == null || !TestSource(path))) continue; // never feed a virtual pad back into itself
+                // Steam Input's own virtual pad: converting it again would show every pad twice.
+                if (IsSteamVirtual(Sdl.SDL_GetGamepadVendorForID(id), Sdl.SDL_GetGamepadProductForID(id), Sdl.NameOf(id))) continue;
                 IntPtr handle = Sdl.SDL_OpenGamepad(id);
                 if (handle == IntPtr.Zero) continue;
                 Pad p = new Pad();
@@ -1236,12 +1299,30 @@ namespace PadSwitch
                     if (back.Pad.Mode == saved && saved != PadMode.Original) { p.Virtual = back.Pad; p.ExUsed = true; } // same virtual pad again
                     else back.Pad.Dispose();
                 }
-                if (saved != PadMode.Original) ApplyMode(p, saved);
+                if (saved != PadMode.Original) fresh.Add(p);
             }
+            ApplyInOrder(fresh);
             MatchBattery(Clock.Now);
             List<PadInfo> list = new List<PadInfo>();
-            foreach (Pad p in pads.Values.OrderBy(x => x.Id))
+            int player = 0;
+            // Original Xbox pads were there first and hold the low XInput slots.
+            int realXbox = pads.Values.Count(x => x.Virtual == null && (x.Type == 2 || x.Type == 3));
+            int xboxBefore = Math.Min(4, realXbox);
+            foreach (Pad p in InOrder(pads.Values))
             {
+                player++;
+                // The driver may not say which slot it gave; then the plug order tells.
+                p.Slot = p.Virtual == null || p.Virtual.Mode != PadMode.Xbox ? -1 : p.Virtual.XInputSlot();
+                if (p.Slot < 0 && p.Virtual != null && p.Virtual.Mode == PadMode.Xbox && xboxBefore < 4) p.Slot = xboxBefore;
+                if (p.PlayerSent != player) { Sdl.SDL_SetGamepadPlayerIndex(p.Handle, player - 1); p.PlayerSent = player; }
+                string slotNote = "";
+                if (p.Virtual != null && p.Virtual.Mode == PadMode.Xbox)
+                {
+                    if (p.Slot >= 0 && realXbox > 0 && p.Slot != player - 1)
+                        slotNote = L.T("ألعاب XInput تراها اللاعب " + (p.Slot + 1) + " لأن يد Xbox أصلية تسبقها؛ حوّل تلك اليد إلى Xbox أيضًا ليثبت الترتيب",
+                            "XInput games see it as player " + (p.Slot + 1) + " because an original Xbox pad comes first; convert that pad to Xbox too to keep the order");
+                    xboxBefore++;
+                }
                 p.Connection = Sdl.SDL_GetGamepadConnectionState(p.Handle);
                 PadInfo info = new PadInfo();
                 info.Id = p.Id; info.Name = p.Name; info.Type = p.Type;
@@ -1259,7 +1340,9 @@ namespace PadSwitch
                 info.HasLight = CanLight(p);
                 // The light is set once the pad is known (Xbox pads need their GIP link first).
                 if (!p.LightSent && p.Options.Light >= 0 && info.HasLight) ApplyLight(p, p.Options.Light);
-                info.Note = p.Note;
+                info.Note = p.Note.Length > 0 ? p.Note : slotNote;
+                info.Player = player;
+                info.Slot = p.Slot;
                 list.Add(info);
             }
             lock (gate) snapshot = list;

@@ -10,7 +10,7 @@ using System.Threading;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("PadSwitch")]
-[assembly: AssemblyVersion("1.3.2.0")]
+[assembly: AssemblyVersion("1.4.0.0")]
 
 namespace PadSwitch
 {
@@ -482,7 +482,9 @@ namespace PadSwitch
             FormClosing += delegate { UnregisterShortcuts(); };
             timer.Interval = 50;
             timer.Tick += delegate { RefreshPads(); };
-            Shown += delegate { if (sample == null) { engine.Start(); timer.Start(); } RefreshPads(); };
+            Shown += delegate { StartEngine(); RefreshPads(); };
+            KeyPreview = true;
+            KeyDown += delegate(object s, KeyEventArgs e) { if (e.KeyCode == Keys.Escape && picking != null) { FinishPicking(); e.Handled = true; } };
             FormClosed += delegate { timer.Stop(); engine.Dispose(); };
         }
 
@@ -648,6 +650,7 @@ namespace PadSwitch
             status.Padding = new Padding(12, 0, 12, 0);
 
             status.BackColor = Theme.Header;
+            status.Click += delegate { if (picking != null) FinishPicking(); };
             Panel line = new Panel();
             line.Dock = DockStyle.Top;
             line.Height = 1;
@@ -658,6 +661,140 @@ namespace PadSwitch
             Controls.Add(top);
             Controls.Add(status);
             ResumeLayout(true);
+        }
+
+        // ---------------------------------------------------------------- player order
+        // Players press A one after the other; the virtual pads are then plugged in that order.
+        private List<string> picking;                 // keys picked so far, null when not picking
+        private readonly HashSet<uint> aDown = new HashSet<uint>();
+
+        private void StartPicking()
+        {
+            if (engine.Paused) { engine.SetPaused(false); ShowPaused(false, true); }
+            picking = new List<string>();
+            aDown.Clear();
+            foreach (PadInfo p in engine.Snapshot) if ((engine.LiveInputs(p.Id) & 1) != 0) aDown.Add(p.Id); // already held: wait for a new press
+        }
+
+        private void PickPlayers(List<PadInfo> pads)
+        {
+            foreach (PadInfo p in pads)
+            {
+                bool down = (engine.LiveInputs(p.Id) & 1) != 0; // bit 0: A / cross
+                if (!down) { aDown.Remove(p.Id); continue; }
+                if (aDown.Contains(p.Id)) continue;
+                aDown.Add(p.Id);
+                if (picking.Contains(p.Key, StringComparer.OrdinalIgnoreCase)) continue;
+                picking.Add(p.Key);
+                engine.Identify(p.Id); // a buzz: this pad is now player N
+            }
+            if (picking.Count >= pads.Count && pads.Count > 0) FinishPicking();
+        }
+
+        private void FinishPicking()
+        {
+            if (picking == null) return;
+            List<string> keys = picking;
+            picking = null;
+            if (keys.Count > 0) engine.SetOrder(keys);
+        }
+
+        // ---------------------------------------------------------------- tray
+        // Closing the window keeps PadSwitch in the tray (conversion needs it running);
+        // Exit in the tray menu really closes it. Only the real app does this, not the tests.
+        public bool UseTray;
+        public bool StartHidden;
+        private NotifyIcon tray;
+        private bool exiting;
+
+        public void SetUpTrayIfWanted() { if (UseTray) SetUpTray(); }
+
+        private void SetUpTray()
+        {
+            tray = new NotifyIcon();
+            tray.Icon = Icon;
+            tray.Text = "PadSwitch";
+            tray.Visible = true;
+            tray.MouseClick += delegate(object s, MouseEventArgs e) { if (e.Button == MouseButtons.Left) ShowFromTray(); };
+            tray.ContextMenuStrip = new ContextMenuStrip();
+            tray.ContextMenuStrip.Opening += delegate { FillTrayMenu(tray.ContextMenuStrip); };
+            FormClosing += delegate(object s, FormClosingEventArgs e)
+            {
+                if (exiting || e.CloseReason != CloseReason.UserClosing) return;
+                e.Cancel = true;
+                Hide();
+                if (SettingsStore.LoadValue("trayTip") != "1")
+                {
+                    tray.ShowBalloonTip(4000, "PadSwitch", L.T("PadSwitch ما زال يعمل هنا ليبقى التحويل شغالًا. للإغلاق: زر أيمن ← خروج.",
+                        "PadSwitch keeps running here so your pads stay converted. To close it: right-click, Exit."), ToolTipIcon.Info);
+                    try { SettingsStore.SaveValue("trayTip", "1"); } catch (Exception) { }
+                }
+            };
+            FormClosed += delegate { tray.Visible = false; tray.Dispose(); };
+        }
+
+        private void FillTrayMenu(ContextMenuStrip menu)
+        {
+            menu.Items.Clear();
+            menu.Renderer = new MenuLook();
+            menu.RightToLeft = L.English ? RightToLeft.No : RightToLeft.Yes;
+            menu.Font = new Font("Segoe UI", 10f);
+            menu.ShowCheckMargin = true;
+            menu.ShowImageMargin = false;
+            ToolStripMenuItem open = new ToolStripMenuItem(L.T("فتح PadSwitch", "Open PadSwitch"));
+            open.Font = new Font(menu.Font, FontStyle.Bold);
+            open.Click += delegate { ShowFromTray(); };
+            menu.Items.Add(open);
+            ToolStripMenuItem pause = new ToolStripMenuItem(engine.Paused ? L.T("تشغيل", "Resume") : L.T("إيقاف مؤقت", "Pause"));
+            pause.Click += delegate { engine.SetPaused(!engine.Paused); ShowPaused(!engine.Paused, true); };
+            menu.Items.Add(pause);
+            ToolStripMenuItem profilesItem = new ToolStripMenuItem(L.T("البروفايل", "Profile"));
+            foreach (PadProfile pr in PadProfile.BuiltIns().Concat(profiles))
+            {
+                PadProfile chosen = pr;
+                ToolStripMenuItem item = new ToolStripMenuItem(pr.Name);
+                item.Checked = engine.Profile == pr.Id;
+                item.Click += delegate { UseProfile(chosen); };
+                profilesItem.DropDownItems.Add(item);
+            }
+            menu.Items.Add(profilesItem);
+            ToolStripMenuItem orderItem = new ToolStripMenuItem(L.T("ترتيب اللاعبين…", "Player order…"));
+            orderItem.Click += delegate { ShowFromTray(); StartPicking(); };
+            menu.Items.Add(orderItem);
+            menu.Items.Add(new ToolStripSeparator());
+            ToolStripMenuItem exit = new ToolStripMenuItem(L.T("خروج", "Exit"));
+            exit.Click += delegate { exiting = true; Close(); };
+            menu.Items.Add(exit);
+        }
+
+        public void ShowFromTray()
+        {
+            Show();
+            if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+            Activate();
+        }
+
+        // Started by Windows at sign-in: the window stays hidden in the tray, the engine runs.
+        private bool keptHidden;
+        protected override void SetVisibleCore(bool value)
+        {
+            if (value && StartHidden && !keptHidden)
+            {
+                keptHidden = true;
+                if (!IsHandleCreated) CreateHandle();
+                StartEngine();
+                value = false;
+            }
+            base.SetVisibleCore(value);
+        }
+
+        private bool engineStarted;
+        private void StartEngine()
+        {
+            if (engineStarted || sample != null) return;
+            engineStarted = true;
+            engine.Start();
+            timer.Start();
         }
 
         // ---------------------------------------------------------------- pause
@@ -839,6 +976,9 @@ namespace PadSwitch
             ToolStripMenuItem add = new ToolStripMenuItem(L.T("＋ بروفايل جديد من الإعداد الحالي…", "＋ New profile from the current setup…"));
             add.Click += delegate { EditProfile(null); };
             menu.Items.Add(add);
+            ToolStripMenuItem orderItem = new ToolStripMenuItem(L.T("🎮  ترتيب اللاعبين (اضغط A بالترتيب)…", "🎮  Player order (press A in turn)…"));
+            orderItem.Click += delegate { StartPicking(); };
+            menu.Items.Add(orderItem);
             ToolStripMenuItem keys = new ToolStripMenuItem(L.T("⌨  اختصارات البروفايلات (كيبورد أو يد)…", "⌨  Profile shortcuts (keyboard or pad)…"));
             keys.Click += delegate { EditShortcuts(); };
             menu.Items.Add(keys);
@@ -1041,6 +1181,7 @@ namespace PadSwitch
                     cards[pads[i].Id] = card;
                     list.Controls.Add(card);
                 }
+                if (list.Controls.GetChildIndex(card) != i) list.Controls.SetChildIndex(card, i);
                 card.Paused = sample == null && engine.Paused;
                 card.Show(pads[i], i + 1);
                 card.SetLive(sample == null ? engine.LiveState(pads[i].Id) : SampleState(pads[i].Id));
@@ -1059,6 +1200,17 @@ namespace PadSwitch
                 status.Text = L.T("PadSwitch متوقف: كل الأيادي تعمل بشكلها الأصلي ولا شيء مخفي. اضغط «تشغيل» للعودة إلى إعدادك.",
                     "PadSwitch is paused: every pad works as itself and nothing is hidden. Press Resume to go back to your setup.");
                 return;
+            }
+            if (picking != null)
+            {
+                PickPlayers(pads);
+                if (picking != null)
+                {
+                    status.ForeColor = Theme.Blue;
+                    status.Text = L.T("ترتيب اللاعبين: اضغط A (أو ✕) على يد اللاعب ", "Player order: press A (or ✕) on the pad of player ") + (picking.Count + 1)
+                        + L.T(".  اضغط Esc أو هنا للإنهاء.", ".  Press Esc or click here to finish.");
+                    return;
+                }
             }
             string driverProblem = DriverCheck.Last == null ? "" : DriverCheck.WarningFor(DriverCheck.Last);
             if (driverProblem.Length > 0 && error.Length == 0)
@@ -1238,6 +1390,16 @@ namespace PadSwitch
             dc.Inverse = true; bool inverse = DriverCheck.WarningFor(dc).Contains("Inverse");
             Check("Driver check warns about bus copies, an old ViGEmBus, other pad tools and HidHide Inverse (not about Steam)",
                 fine && copies && old && steamQuiet && tool && inverse, "");
+            Check("Steam Input's virtual pad is skipped, real Valve pads are not", Engine.IsSteamVirtual(0x28DE, 0x11FF, null)
+                && Engine.IsSteamVirtual(0x045E, 0x028E, "Steam Virtual Gamepad") && !Engine.IsSteamVirtual(0x28DE, 0x1142, "Steam Controller")
+                && !Engine.IsSteamVirtual(0x045E, 0x028E, "Xbox 360 Controller"), "");
+            string realOrderFile = PlayerOrderStore.File_;
+            PlayerOrderStore.File_ = Path.Combine(Path.GetTempPath(), "padswitch-order-unit.txt");
+            PlayerOrderStore.Save(new List<string> { "HID\\B", "HID\\A" });
+            List<string> orderBack = PlayerOrderStore.Load();
+            File.Delete(PlayerOrderStore.File_);
+            PlayerOrderStore.File_ = realOrderFile;
+            Check("Player order is saved and read back in order", orderBack.Count == 2 && orderBack[0] == "HID\\B" && orderBack[1] == "HID\\A", "");
             XusbPad xt = XusbPad.ForTest();
             BitConverter.GetBytes((short)30000).CopyTo(xt.Raw, 15);
             bool same = true;
@@ -1323,11 +1485,21 @@ namespace PadSwitch
                     Check("SDL sees virtual PS4", seen, seen ? "type " + Sdl.SDL_GetRealGamepadTypeForID(sonyId) : "");
                     if (seen) CheckVirtual("PS4", sonyId);
 
+                    int slotsBefore = 0;
+                    bool[] usedBefore = new bool[4];
+                    for (uint i = 0; i < 4; i++) if (usedBefore[i] = XInputGetState(i, new byte[16]) == 0) slotsBefore++;
                     using (VirtualPad xbox = bus.Plug(PadMode.Xbox))
                     {
-                        uint index = 99;
-                        bool slot = Until(delegate { return bus.UserIndex(xbox.Serial, out index) == 0 && index < 4; }, 5000);
-                        Check("Virtual Xbox gets an XInput slot", slot, "first reported: " + index);
+                        int slotsNow = slotsBefore;
+                        bool slot = slotsBefore >= 4 || Until(delegate
+                        {
+                            slotsNow = 0;
+                            for (uint i = 0; i < 4; i++) if (XInputGetState(i, new byte[16]) == 0) slotsNow++;
+                            return slotsNow > slotsBefore;
+                        }, 5000);
+                        Check("Virtual Xbox gets an XInput slot", slot, slotsBefore + " -> " + slotsNow);
+                        uint index = 0;
+                        for (uint i = 0; i < 4; i++) if (!usedBefore[i] && XInputGetState(i, new byte[16]) == 0) { index = i; break; }
                         uint xboxId = 0;
                         bool xSeen = Until(delegate
                         {
@@ -1679,6 +1851,8 @@ namespace PadSwitch
             catch (Exception) { }
         }
 
+        private const string ShowEvent = "PadSwitch.Show";
+
         [STAThread]
         private static int Main(string[] args)
         {
@@ -1714,12 +1888,18 @@ namespace PadSwitch
             {
                 if (!first)
                 {
-                    if (args.Length == 0) MessageBox.Show(L.T("PadSwitch مفتوح بالفعل.", "PadSwitch is already open."), "PadSwitch");
+                    // Opening PadSwitch again brings the running one forward (it may be in the tray).
+                    if (args.Length == 0)
+                    {
+                        try { EventWaitHandle.OpenExisting(ShowEvent).Set(); }
+                        catch (Exception) { MessageBox.Show(L.T("PadSwitch مفتوح بالفعل.", "PadSwitch is already open."), "PadSwitch"); }
+                    }
                     return 2;
                 }
                 if (args.Length == 2 && args[0] == "--selftest") return SelfTest.Run(args[1]);
                 if (args.Length == 2 && args[0] == "--probe") return SelfTest.Probe(args[1]);
                 if (args.Length == 2 && args[0] == "--trigger-test") return EngineTest.TriggerTest(args[1]);
+                if (args.Length == 2 && args[0] == "--order-test") return EngineTest.OrderTest(args[1]);
                 if (args.Length == 2 && args[0] == "--driver-check")
                 {
                     DriverCheck.Result r = DriverCheck.Run(HidHide.Cli);
@@ -1753,9 +1933,21 @@ namespace PadSwitch
                 AppDomain.CurrentDomain.UnhandledException += delegate(object s, UnhandledExceptionEventArgs e) { Report(e.ExceptionObject as Exception); };
                 HidHide.Guard = true;
                 MainForm main = new MainForm();
-                // Started by Windows at sign-in: stay out of the way on the taskbar.
-                if (args.Length == 1 && args[0] == Startup.Argument) main.WindowState = FormWindowState.Minimized;
-                Application.Run(main);
+                main.UseTray = true;
+                // Started by Windows at sign-in: stay out of the way, in the tray.
+                main.StartHidden = args.Length == 1 && args[0] == Startup.Argument;
+                using (EventWaitHandle show = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEvent))
+                {
+                    Thread waiter = new Thread(delegate ()
+                    {
+                        while (show.WaitOne())
+                            try { if (main.IsHandleCreated) main.BeginInvoke((Action)main.ShowFromTray); } catch (Exception) { }
+                    });
+                    waiter.IsBackground = true;
+                    waiter.Start();
+                    main.SetUpTrayIfWanted();
+                    Application.Run(main);
+                }
                 return 0;
             }
         }

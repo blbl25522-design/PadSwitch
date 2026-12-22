@@ -40,6 +40,7 @@ namespace PadSwitch
         [DllImport(Dll, CallingConvention = C)] public static extern int SDL_GetGamepadConnectionState(IntPtr pad);
         [DllImport(Dll, CallingConvention = C)] [return: MarshalAs(UnmanagedType.I1)] public static extern bool SDL_RumbleGamepad(IntPtr pad, ushort low, ushort high, uint ms);
         [DllImport(Dll, CallingConvention = C)] [return: MarshalAs(UnmanagedType.I1)] public static extern bool SDL_SetGamepadLED(IntPtr pad, byte red, byte green, byte blue);
+        [DllImport(Dll, CallingConvention = C)] [return: MarshalAs(UnmanagedType.I1)] public static extern bool SDL_SetGamepadPlayerIndex(IntPtr pad, int index);
         [DllImport(Dll, CallingConvention = C)] [return: MarshalAs(UnmanagedType.I1)] private static extern bool SDL_GamepadHasSensor(IntPtr pad, int type);
         [DllImport(Dll, CallingConvention = C)] [return: MarshalAs(UnmanagedType.I1)] private static extern bool SDL_SetGamepadSensorEnabled(IntPtr pad, int type, [MarshalAs(UnmanagedType.I1)] bool enabled);
         [DllImport(Dll, CallingConvention = C)] [return: MarshalAs(UnmanagedType.I1)] private static extern bool SDL_GetGamepadSensorData(IntPtr pad, int type, [Out] float[] data, int count);
@@ -342,6 +343,7 @@ namespace PadSwitch
         internal int UserIndex(uint serial, out uint index)
         {
             byte[] p = Packet(12, serial);
+            BitConverter.GetBytes(uint.MaxValue).CopyTo(p, 8); // stays "unknown" if the driver writes nothing
             int error = Io(Code(0xA07, RW), p, true);
             index = BitConverter.ToUInt32(p, 8);
             return error;
@@ -364,6 +366,13 @@ namespace PadSwitch
         private int rumble; // large << 8 | small
         public readonly uint Serial;
         public readonly PadMode Mode;
+
+        // The XInput player slot (0-3) Windows gave this virtual Xbox pad, or -1.
+        public int XInputSlot()
+        {
+            uint i;
+            return Mode == PadMode.Xbox && !closed && bus.UserIndex(Serial, out i) == 0 && i < 4 ? (int)i : -1;
+        }
         public readonly ushort Product;
         private readonly System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
 

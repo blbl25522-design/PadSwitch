@@ -13,6 +13,32 @@ namespace PadSwitch
     }
 
     // Remembers the hide option, the language and each pad's chosen mode between runs.
+    // The player order: one pad key per line, player 1 first.
+    internal static class PlayerOrderStore
+    {
+        public static string File_ = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"PadSwitch\player-order.txt");
+
+        public static List<string> Load()
+        {
+            List<string> keys = new List<string>();
+            try
+            {
+                if (File.Exists(File_))
+                    foreach (string line in File.ReadAllLines(File_, Encoding.UTF8))
+                        if (line.Trim().Length > 0) keys.Add(line.Trim());
+            }
+            catch (Exception) { }
+            return keys;
+        }
+
+        public static void Save(List<string> keys)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(File_));
+            File.WriteAllLines(File_, keys.ToArray(), new UTF8Encoding(false));
+        }
+    }
+
     internal static class SettingsStore
     {
         public static string File_ = Path.Combine( // tests point it elsewhere
