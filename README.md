@@ -38,6 +38,9 @@ and get past the <b>4-pad XInput limit</b>, in one simple window.
 - **Rumble:** turn it off or set its strength per pad.
 - **Light:** colour and brightness of the PS4 and PS5 light bar, and the brightness of the Xbox button.
 - **Driver check:** at start PadSwitch checks ViGEmBus (copies and version), HidHide and other pad tools, and shows one plain warning when something will get in the way.
+- **Player order:** each player presses A in turn; the virtual pads are plugged in that order, so games number the players the same way every time.
+- **Tray icon:** closing the window keeps PadSwitch running next to the clock; Exit is in its right-click menu.
+- **Steam Input:** Steam's own virtual pad is ignored, so pads are not shown twice.
 - **Interface:** Arabic and English, light and dark mode, and start with Windows.
 
 ### Requirements
@@ -50,11 +53,11 @@ and get past the <b>4-pad XInput limit</b>, in one simple window.
 Restart the PC after installing ViGEmBus and HidHide.
 
 ### Install and use
-1. Download the latest `PadSwitch-v1.3.2.zip` from [Releases](../../releases/latest).
+1. Download the latest `PadSwitch-v1.4.0.zip` from [Releases](../../releases/latest).
 2. Unzip it anywhere.
 3. Run `PadSwitch.exe` and pick **Xbox** or **PS4** for each pad.
 4. Turn on **Hide converted original pads** so pads are not doubled in games.
-5. Keep PadSwitch open while playing.
+5. Keep PadSwitch running while playing (closing the window keeps it in the tray).
 
 ### Notes
 - **XInput limit:** XInput games only see 4 Xbox pads. Convert the rest to PS4 if the game supports PlayStation pads.
@@ -101,6 +104,9 @@ Self-tests: `PadSwitch.exe --unittest out.txt` (logic only), `--selftest`, `--en
 - **الاهتزاز:** أوقفه أو اختر قوته لكل يد.
 - **الإضاءة:** لون وسطوع شريط الإضاءة في يد سوني 4 و5، وسطوع زر Xbox.
 - **فحص التعريفات:** عند التشغيل يفحص PadSwitch تعريف ViGEmBus (عدد نسخه وإصداره) وHidHide والبرامج الأخرى للأيادي، ويُظهر تحذيرًا واحدًا واضحًا إذا وُجد ما يعطّل التحويل.
+- **ترتيب اللاعبين:** كل لاعب يضغط A على يده بالدور، فتوصَّل الأيادي الافتراضية بهذا الترتيب، وترقّم الألعاب اللاعبين بالترتيب نفسه كل مرة.
+- **أيقونة بجانب الساعة:** إغلاق النافذة يُبقي PadSwitch شغالًا بجانب الساعة، والخروج من قائمة الزر الأيمن.
+- **Steam Input:** يتجاهل البرنامج اليد الوهمية التي يصنعها Steam، فلا تظهر الأيادي مرتين.
 - **الواجهة:** عربية وإنجليزية، ووضع فاتح وداكن، وخيار التشغيل مع ويندوز.
 
 ### المتطلبات
@@ -113,11 +119,11 @@ Self-tests: `PadSwitch.exe --unittest out.txt` (logic only), `--selftest`, `--en
 بعد تثبيت ViGEmBus وHidHide، أعد تشغيل الكمبيوتر.
 
 ### التثبيت والاستخدام
-1. حمّل آخر نسخة من صفحة [Releases](../../releases/latest)، وهي ملف `PadSwitch-v1.3.2.zip`.
+1. حمّل آخر نسخة من صفحة [Releases](../../releases/latest)، وهي ملف `PadSwitch-v1.4.0.zip`.
 2. فك الضغط في أي مجلد.
 3. شغّل `PadSwitch.exe`، ثم اختر **Xbox** أو **PS4** لكل يد.
 4. فعّل **إخفاء الأيدي الأصلية** حتى لا تتكرر اليد في الألعاب.
-5. أبقِ البرنامج مفتوحًا أثناء اللعب.
+5. أبقِ البرنامج شغالًا أثناء اللعب (إغلاق النافذة يُبقيه بجانب الساعة).
 
 ### ملاحظات
 - **حد XInput:** ألعاب XInput ترى 4 أيادي Xbox فقط. حوّل الباقي إلى PS4 إذا كانت اللعبة تدعم أيادي سوني.
