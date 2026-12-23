@@ -643,6 +643,41 @@ namespace PadSwitch
     
         // Six virtual Xbox 360 pads hold both triggers; SDL reads them with or without GameInput.
         // Shows which pads still get two separate triggers and what device path each has.
+        // Real pads: every Xbox pad buzzes for half a second through its own driver, one after
+        // the other, while PadSwitch is in the background. Logs which pads took it.
+        public static int RumbleProbe(string output)
+        {
+            StringBuilder log = new StringBuilder();
+            try
+            {
+                Sdl.Start();
+                Thread.Sleep(1500);
+                uint[] ids = Sdl.Gamepads();
+                log.AppendLine("gamepads " + ids.Length);
+                foreach (uint id in ids)
+                {
+                    string path = Sdl.PathOf(id);
+                    string line = Sdl.NameOf(id) + " | ";
+                    using (XusbPad x = XusbPad.Open(path))
+                    {
+                        if (x == null) line += "no xbox driver: " + XusbPad.Why;
+                        else
+                        {
+                            bool on = x.Vibrate(0x90, 0x90);
+                            Thread.Sleep(500);
+                            bool off = x.Vibrate(0, 0);
+                            line += "vibrate " + on + ", stop " + off + " | XInput node " + x.Owner;
+                        }
+                    }
+                    log.AppendLine(line);
+                    Thread.Sleep(300);
+                }
+            }
+            catch (Exception e) { log.AppendLine("ERROR " + e); }
+            File.WriteAllText(output, log.ToString(), Encoding.UTF8);
+            return 0;
+        }
+
         public static int TriggerProbe(string output, bool gameInput)
         {
             StringBuilder log = new StringBuilder();
@@ -802,6 +837,7 @@ namespace PadSwitch
                     string realReport = Engine.PadReport;
                     Engine.PadReport = Path.Combine(Path.GetTempPath(), "padswitch-pads-test.txt");
                     Engine.ReportInTests = true;
+                    Engine.SkipDriverRefresh = true;
                     if (File.Exists(Engine.PadReport)) File.Delete(Engine.PadReport);
                     engine = new Engine();
                     engine.UseSavedCalibration = false;
@@ -833,8 +869,26 @@ namespace PadSwitch
                     string rep = File.Exists(Engine.PadReport) ? File.ReadAllText(Engine.PadReport) : "";
                     int fromDriver = System.Text.RegularExpressions.Regex.Matches(rep, "triggers from Xbox driver: yes").Count, together = System.Text.RegularExpressions.Regex.Matches(rep, "pressed together: yes").Count;
                     Check("Pad report lists every Xbox pad, read from the driver, with both triggers seen together", fromDriver >= 6 && together >= 6, fromDriver + " / " + together);
+                    int xinputNodes = System.Text.RegularExpressions.Regex.Matches(rep, @"hide: [^\r\n]*\(XInput node ").Count;
+                    Check("Every Xbox pad's hide list names the node XInput opens", xinputNodes >= 6, xinputNodes.ToString());
+                    // The rumble button goes through the Xbox driver, so it reaches pads past the
+                    // fourth, and stops by itself after its time.
+                    for (int v = 0; v < made.Count; v++) made[v].Submit(new PadState());
+                    int buzzed = 0;
+                    foreach (PadInfo p in found)
+                    {
+                        engine.Identify(p.Id);
+                        Until(delegate { return made.Any(m => m.Rumble != 0); }, 1500);
+                        if (made.Count(m => m.Rumble == 0xA0A0) == 1) buzzed++;
+                        Until(delegate { return made.All(m => m.Rumble == 0); }, 2000);
+                    }
+                    Check("Rumble button reaches every Xbox pad through the driver, past four", buzzed >= 6, buzzed + " of " + found.Count);
+                    Check("Driver rumble stops after its time", made.All(m => m.Rumble == 0), string.Join(",", made.Select(m => m.Rumble.ToString("X")).ToArray()));
+                    Thread.Sleep(600);
+                    rep = File.Exists(Engine.PadReport) ? File.ReadAllText(Engine.PadReport) : "";
                     Engine.PadReport = realReport;
                     Engine.ReportInTests = false;
+                    Engine.SkipDriverRefresh = false;
                     engine.Dispose();
                     engine = null;
                     foreach (VirtualPad v in made) v.Dispose();

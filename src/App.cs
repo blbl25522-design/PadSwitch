@@ -10,7 +10,7 @@ using System.Threading;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("PadSwitch")]
-[assembly: AssemblyVersion("1.4.0.0")]
+[assembly: AssemblyVersion("1.4.1.0")]
 
 namespace PadSwitch
 {
@@ -1900,6 +1900,7 @@ namespace PadSwitch
                 if (args.Length == 2 && args[0] == "--probe") return SelfTest.Probe(args[1]);
                 if (args.Length == 2 && args[0] == "--trigger-test") return EngineTest.TriggerTest(args[1]);
                 if (args.Length == 2 && args[0] == "--order-test") return EngineTest.OrderTest(args[1]);
+                if (args.Length == 2 && args[0] == "--rumble-probe") return EngineTest.RumbleProbe(args[1]);
                 if (args.Length == 2 && args[0] == "--driver-check")
                 {
                     DriverCheck.Result r = DriverCheck.Run(HidHide.Cli);
