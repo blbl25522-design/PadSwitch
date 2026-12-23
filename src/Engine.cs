@@ -416,6 +416,9 @@ namespace PadSwitch
             public VirtualPad Virtual;
             public PadState Last;
             public long RumbleAt;
+            public long XusbStopAt;   // when a timed rumble sent to the Xbox driver must stop
+            public bool XusbRumbles;
+            public string RumbleRoute = "not used yet";
         }
 
         [DllImport("winmm.dll")] private static extern uint timeBeginPeriod(uint ms);
@@ -1045,6 +1048,9 @@ namespace PadSwitch
         private bool reportDue;
         public static bool ReportInTests;
         public void ReportSoon() { reportDue = true; }
+        private const string DriversMark = "{drivers}";
+        private static readonly object ReportGate = new object();
+        public static bool SkipDriverRefresh; // tests: no HidHide tool runs
         public static string PadReport = System.IO.Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"PadSwitch\pads.txt");
 
@@ -1058,8 +1064,7 @@ namespace PadSwitch
                 StringBuilder b = new StringBuilder();
                 b.AppendLine("PadSwitch " + typeof(Engine).Assembly.GetName().Version + " pad report, " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
                 b.AppendLine("Windows " + Environment.OSVersion.Version + ", pads: " + pads.Count);
-                DriverCheck.Result check = DriverCheck.Last;
-                if (check != null) foreach (string line in check.Report) b.AppendLine(line);
+                b.AppendLine(DriversMark);
                 b.AppendLine("ViGEm bus in use: copy " + (busSkip + 1));
                 int n = 1;
                 foreach (Pad p in pads.Values.OrderBy(x => x.Id))
@@ -1070,10 +1075,28 @@ namespace PadSwitch
                     b.AppendLine("   path: " + p.Path);
                     b.AppendLine("   triggers from Xbox driver: " + (p.Xusb != null ? "yes" : "no"));
                     b.AppendLine("   LT+RT seen pressed together: " + (p.BothTriggers ? "yes" : "not yet"));
+                    b.AppendLine("   hide: " + (p.Nodes == null ? "-" : string.Join(" + ", p.Nodes.ToArray())) + (p.Xusb != null && p.Xusb.Owner.Length > 0 ? "  (XInput node " + p.Xusb.Owner + ")" : ""));
+                    b.AppendLine("   rumble: " + p.RumbleRoute);
                     b.AppendLine("   search: " + p.XusbWhy);
                 }
                 System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(PadReport));
-                System.IO.File.WriteAllText(PadReport, b.ToString(), new UTF8Encoding(false));
+                string text = b.ToString(), file = PadReport;
+                // HidHide's tool takes a moment, so the fresh driver state is filled in off the input thread.
+                new Thread(delegate ()
+                {
+                    string drivers = "";
+                    try
+                    {
+                        DriverCheck.Result check = SkipDriverRefresh ? DriverCheck.Last : DriverCheck.Run(HidHide.Cli);
+                        if (check != null) drivers = string.Join(Environment.NewLine, check.Report.ToArray());
+                    }
+                    catch (Exception e) { drivers = "Driver check failed: " + e.Message; }
+                    lock (ReportGate)
+                    {
+                        try { System.IO.File.WriteAllText(file, text.Replace(DriversMark, drivers), new UTF8Encoding(false)); }
+                        catch (Exception) { }
+                    }
+                }) { IsBackground = true }.Start();
             }
             catch (Exception) { }
         }
@@ -1124,10 +1147,30 @@ namespace PadSwitch
 
         // SDL reaches an Xbox pad's motors only through its XInput slot, so pads past
         // the fourth need the direct GIP route. Both are sent; they set the same levels.
+        // The Xbox driver route comes first: it reaches every pad, also with PadSwitch in the
+        // background (Windows.Gaming.Input only vibrates for the window in front).
         private void Rumble(Pad p, ushort low, ushort high, uint ms)
         {
+            if (p.Xusb != null && p.Xusb.Vibrate((byte)(low >> 8), (byte)(high >> 8)))
+            {
+                p.XusbRumbles = low != 0 || high != 0;
+                if (p.XusbRumbles) p.RumbleRoute = "Xbox driver";
+                p.XusbStopAt = p.XusbRumbles && ms > 0 ? Clock.Now + ms : 0;
+                return;
+            }
             Sdl.SDL_RumbleGamepad(p.Handle, low, high, ms);
-            if (wgi != null && p.Gip != null) wgi.Rumble(p.Gip, low >> 8, high >> 8, (int)ms);
+            bool viaWgi = wgi != null && p.Gip != null;
+            if (viaWgi) wgi.Rumble(p.Gip, low >> 8, high >> 8, (int)ms);
+            if (low != 0 || high != 0) p.RumbleRoute = viaWgi ? "SDL + Windows.Gaming.Input" : "SDL";
+        }
+
+        // The driver has no duration, so a timed rumble is stopped here.
+        private void StopTimedRumble(Pad p, long now)
+        {
+            if (!p.XusbRumbles || p.XusbStopAt == 0 || now < p.XusbStopAt || p.Xusb == null) return;
+            p.Xusb.Vibrate(0, 0);
+            p.XusbRumbles = false;
+            p.XusbStopAt = 0;
         }
 
         // The pad's wireless address: last part of its USB node, e.g. ...\01&00&0000014E3688ED7E
@@ -1283,6 +1326,10 @@ namespace PadSwitch
                 p.Gip = GipAddress(chain);
                 // The parent node carries the pad's own address, so pads are not mixed up.
                 p.CalibrationKey = string.Join("|", p.Nodes.ToArray());
+                // XInput opens the node that holds the XUSB interface; on wired Xbox 360 pads it
+                // sits above the two nodes hidden for HID, so games would still see the pad.
+                if (p.Xusb != null && p.Xusb.Owner.Length > 0 && !p.Nodes.Contains(p.Xusb.Owner, StringComparer.OrdinalIgnoreCase))
+                    p.Nodes.Add(p.Xusb.Owner);
                 if (p.CanConvert)
                 {
                     calibrations.TryGetValue(p.CalibrationKey, out p.Calibration);
@@ -1346,6 +1393,7 @@ namespace PadSwitch
                 list.Add(info);
             }
             lock (gate) snapshot = list;
+            foreach (Pad sp in pads.Values) StopTimedRumble(sp, Clock.Now);
             if (reportDue) WriteReport();
         }
 

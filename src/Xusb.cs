@@ -14,6 +14,7 @@ namespace PadSwitch
     {
         private static Guid XusbGuid = new Guid("EC87F1E3-C13B-4100-B5F7-8B84D54260CB");
         private const uint GetState = 0x8000E00C;
+        private const uint SetState = 0x8000A010;
         private static readonly IntPtr Invalid = new IntPtr(-1);
 
         [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode)] private static extern int CM_Get_Device_Interface_List_SizeW(out int len, ref Guid g, string id, uint flags);
@@ -30,6 +31,7 @@ namespace PadSwitch
         private readonly byte[] input = { 0x01, 0x01, 0x00 };
         public readonly byte[] Raw = new byte[29];
         public readonly string Path;
+        public string Owner = "";   // device node that holds the XUSB interface (what XInput opens)
         public static string Why = "";
         private int disagree;
 
@@ -53,22 +55,23 @@ namespace PadSwitch
                 List<string> chain = DeviceTree.Chain(id, out isVirtual);
                 if (chain == null || chain.Count < 1) { why = "no device tree"; return Done(why, null); }
                 why = string.Join(" <- ", chain.ToArray());
-                string path = "";
+                string path = "", owner = "";
                 for (int i = 0; i < chain.Count && i <= 5 && path.Length == 0; i++)
                 {
                     uint node;
                     if (CM_Locate_DevNodeW(out node, chain[i], 0) != 0) break;
-                    List<string> found = new List<string>();
+                    List<string> found = new List<string>(), owners = new List<string>();
                     int pads = 0;
-                    Walk(node, 0, found, ref pads);
+                    Walk(node, 0, found, owners, ref pads);
                     if (pads > 1) { why += " | shared at " + i; break; }
-                    if (found.Count == 1) { path = found[0]; why += " | xusb at " + i; }
+                    if (found.Count == 1) { path = found[0]; owner = owners[0]; why += " | xusb at " + i; }
                     else if (found.Count > 1) { why += " | " + found.Count + " xusb at " + i; break; }
                 }
                 if (path.Length == 0) { why += " | no xusb interface"; return Done(why, null); }
                 IntPtr h = CreateFileW(path, 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
                 if (h == Invalid) { why += " | open err " + Marshal.GetLastWin32Error() + " " + path; return Done(why, null); }
                 XusbPad pad = new XusbPad(h, path);
+                pad.Owner = owner;
                 if (!pad.Read()) { why += " | read err " + Marshal.GetLastWin32Error(); pad.Dispose(); return Done(why, null); }
                 why += " | ok";
                 return Done(why, pad);
@@ -79,7 +82,7 @@ namespace PadSwitch
         private static XusbPad Done(string why, XusbPad pad) { Why = why; return pad; }
 
         // Every XUSB interface and Xbox pad ("HID\...IG_") at or below a node, a few levels deep.
-        private static void Walk(uint node, int depth, List<string> found, ref int pads)
+        private static void Walk(uint node, int depth, List<string> found, List<string> owners, ref int pads)
         {
             StringBuilder id = new StringBuilder(512);
             if (CM_Get_Device_IDW(node, id, id.Capacity, 0) != 0) return;
@@ -90,12 +93,12 @@ namespace PadSwitch
             {
                 char[] buf = new char[len];
                 if (CM_Get_Device_Interface_ListW(ref XusbGuid, s, buf, len, 0) == 0)
-                    foreach (string one in new string(buf).Split('\0')) if (one.Length > 0) found.Add(one);
+                    foreach (string one in new string(buf).Split('\0')) if (one.Length > 0) { found.Add(one); owners.Add(s); }
             }
             if (depth >= 4) return;
             uint child;
             if (CM_Get_Child(out child, node, 0) != 0) return;
-            do Walk(child, depth + 1, found, ref pads);
+            do Walk(child, depth + 1, found, owners, ref pads);
             while (CM_Get_Sibling(out child, child, 0) == 0);
         }
 
@@ -103,6 +106,15 @@ namespace PadSwitch
         {
             int got;
             return handle != Invalid && DeviceIoControl(handle, GetState, input, input.Length, Raw, Raw.Length, out got, IntPtr.Zero) && got >= 17;
+        }
+
+        // Sets the motors through the driver, like XInputSetState but for any pad and while
+        // PadSwitch is in the background. large: left (low-frequency) motor, small: right.
+        public bool Vibrate(byte large, byte small)
+        {
+            int got;
+            byte[] b = { 0x00, 0x00, large, small, 0x02 };
+            return handle != Invalid && DeviceIoControl(handle, SetState, b, b.Length, null, 0, out got, IntPtr.Zero);
         }
 
         public short LX { get { return BitConverter.ToInt16(Raw, 15); } }
