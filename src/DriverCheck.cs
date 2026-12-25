@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -23,6 +23,7 @@ namespace PadSwitch
             public int Buses;
             public Version Vigem;           // the ViGEmBus.sys Windows loads; null if missing
             public Version HidHide;         // null if missing
+            public bool HidHideBusy;          // HidHide refused us: its window is open
             public string HidHideState = ""; // "cloak on/off, inverse on/off, PadSwitch allowed yes/no"
             public bool Inverse;
             public List<string> Tools = new List<string>();
@@ -77,7 +78,10 @@ namespace PadSwitch
                 string state = RunCli(hidHideCli, "--cloak-state --inv-state --app-list");
                 r.Inverse = state.Contains("--inv-on");
                 bool allowed = state.IndexOf(System.Windows.Forms.Application.ExecutablePath, StringComparison.OrdinalIgnoreCase) >= 0;
-                r.HidHideState = (state.Contains("--cloak-on") ? "hiding on" : state.Contains("--cloak-off") ? "hiding off" : "state unknown")
+                r.HidHideBusy = HidHide.Busy(state);
+                // While HidHide is busy nothing can be read, so say only that.
+                r.HidHideState = r.HidHideBusy && !state.Contains("--cloak-") ? "busy: the HidHide window is open, close it"
+                    : (state.Contains("--cloak-on") ? "hiding on" : state.Contains("--cloak-off") ? "hiding off" : "state unknown")
                     + ", inverse " + (r.Inverse ? "ON" : "off") + ", PadSwitch allowed: " + (allowed ? "yes" : "not yet");
             }
             foreach (string[] t in OtherTools)
@@ -121,12 +125,14 @@ namespace PadSwitch
                 si.UseShellExecute = false;
                 si.CreateNoWindow = true;
                 si.RedirectStandardOutput = true;
+                si.RedirectStandardError = true;
                 si.StandardOutputEncoding = Encoding.UTF8;
                 using (Process p = Process.Start(si))
                 {
+                    System.Threading.Tasks.Task<string> err = p.StandardError.ReadToEndAsync();
                     string output = p.StandardOutput.ReadToEnd();
                     p.WaitForExit(5000);
-                    return output;
+                    return output + err.Result;
                 }
             }
             catch (Exception) { return ""; }

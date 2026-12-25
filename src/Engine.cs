@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -175,8 +175,25 @@ namespace PadSwitch
                 p.WaitForExit();
                 string output;
                 lock (text) output = text.ToString();
-                if (p.ExitCode != 0) throw new InvalidOperationException("HidHide: " + output.Trim());
+                if (p.ExitCode != 0) throw new InvalidOperationException(Busy(output) ? BusyMessage : "HidHide: " + output.Trim());
                 return output;
+            }
+        }
+
+        // HidHide lets one program at a time talk to it: while its own window is open,
+        // every other call is refused with "Access is denied" (error 0x0005).
+        public static bool Busy(string output)
+        {
+            return output != null && (output.IndexOf("0x0005", StringComparison.OrdinalIgnoreCase) >= 0
+                || output.IndexOf("Access is denied", StringComparison.OrdinalIgnoreCase) >= 0);
+        }
+
+        public static string BusyMessage
+        {
+            get
+            {
+                return L.T("نافذة HidHide مفتوحة، فلا يستطيع PadSwitch إخفاء الأيادي أو إظهارها. أغلق نافذة HidHide وسيكمل PadSwitch وحده.",
+                    "The HidHide window is open, so PadSwitch can't hide or show pads. Close the HidHide window and PadSwitch will carry on by itself.");
             }
         }
 
@@ -412,6 +429,8 @@ namespace PadSwitch
             public bool HasMotion, MotionFailed, ExUsed;
             public Motion LastMotion;
             public long MotionAt, PluggedAt;
+            public bool SendFailed;
+            public int SendCode;
             public List<string> Nodes;
             public VirtualPad Virtual;
             public PadState Last;
@@ -525,7 +544,19 @@ namespace PadSwitch
         }
 
         public void Start() { hideLoop.Start(); loop.Start(); }
-        public string Error { get { return error.Length > 0 ? error : hideError; } }
+        public static string SendError(int code)
+        {
+            return L.T("تعذر إرسال الأزرار إلى اليد الافتراضية (رمز ", "Could not send input to the virtual pad (code ") + code + ").";
+        }
+
+        public string Error
+        {
+            get
+            {
+                string a = error, b = hideError;
+                return a.Length > 0 && b.Length > 0 ? b + "  \u2022  " + a : a.Length > 0 ? a : b;
+            }
+        }
         public List<PadInfo> Snapshot { get { lock (gate) return snapshot; } }
         private void Post(Action a) { lock (gate) commands.Enqueue(a); }
 
@@ -1119,6 +1150,7 @@ namespace PadSwitch
                 int result = ex ? p.Virtual.Submit(s, m, p.Battery) : p.Virtual.Submit(s);
                 if (result == 0)
                 {
+                    if (p.SendFailed) { p.SendFailed = false; if (error == SendError(p.SendCode)) error = ""; }
                     p.Last = s; p.Sent = true;
                     if (ex) { p.LastMotion = m; p.MotionAt = now; p.ExUsed = true; }
                 }
@@ -1132,7 +1164,13 @@ namespace PadSwitch
                         p.Note = L.T("ViGEmBus قديم لا يدعم الحركة (Gyro)، حدّثه لتعمل.", "ViGEmBus is too old for motion (gyro); update it.");
                     }
                 }
-                else error = L.T("تعذر إرسال الأزرار إلى اليد الافتراضية (رمز ", "Could not send input to the virtual pad (code ") + result + ").";
+                else if (Clock.Now - p.PluggedAt > 1500)
+                {
+                    p.SendFailed = true;
+                    p.SendCode = result;
+                    p.Sent = false; // keep trying, so the message goes once it works
+                    error = SendError(result);
+                }
             }
             // SDL stops a rumble after its duration, so renew it while a game keeps it on.
             int r = p.Virtual.Rumble;
