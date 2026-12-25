@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
@@ -10,7 +10,7 @@ using System.Threading;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("PadSwitch")]
-[assembly: AssemblyVersion("1.4.1.0")]
+[assembly: AssemblyVersion("1.4.2.0")]
 
 namespace PadSwitch
 {
@@ -1460,6 +1460,9 @@ namespace PadSwitch
                     && read.Count == 2 && read["A"] == PadMode.Original && read["B"] == PadMode.Ps4, File.ReadAllText(tempSettings).Replace("\r\n", " | "));
             }
             finally { SettingsStore.File_ = realSettings; try { File.Delete(tempSettings); } catch (Exception) { } }
+            Check("HidHide refusal (its window is open) is told plainly",
+                HidHide.Busy("Error code 0x0005 at src\\FilterDriverProxy.cpp(33) `anonymous-namespace'::Device: Access is denied.")
+                && !HidHide.Busy("--cloak-on\r\n--inv-off") && !HidHide.Busy(null) && HidHide.BusyMessage.Length > 0, "");
             Check("HidHide list parsing", HidHide.Parse("--dev-hide \"HID\\A\\1\"\r\n--app-reg \"C:\\x.exe\"", "--dev-hide").SetEquals(new[] { @"HID\A\1" }), "");
         }
 
