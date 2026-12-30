@@ -822,6 +822,68 @@ namespace PadSwitch
             return Finish(output);
         }
 
+        // Brawlhalla profile with eight pads: each converted PS4 pad gets its own id, and every one
+        // of those ids is one SDL knows as a PS4 controller (so SDL games see all eight as gamepads).
+        // PADSWITCH_TEST_HOLD_MS keeps the pads plugged that long at the end, for a check from outside.
+        public static int UniqueTest(string output)
+        {
+            List<VirtualPad> made = new List<VirtualPad>();
+            Engine engine = null;
+            try
+            {
+                using (VigemBus bus = new VigemBus())
+                {
+                    for (int i = 0; i < 8; i++) made.Add(bus.Plug(PadMode.Xbox));
+                    Thread.Sleep(1500);
+                    foreach (VirtualPad v in made) v.Submit(new PadState());
+                    engine = new Engine();
+                    engine.UseSavedCalibration = false;
+                    engine.TestSource = path => path.IndexOf("PID_028E", StringComparison.OrdinalIgnoreCase) >= 0;
+                    engine.Start();
+                    List<PadInfo> found = null;
+                    Until(delegate { found = engine.Snapshot.Where(p => p.Product == 0x028E).ToList(); return found.Count >= 8; }, 10000);
+                    Check("Engine finds eight stand-in pads", found != null && found.Count >= 8, found == null ? "" : found.Count.ToString());
+                    engine.ApplyProfile(PadProfile.Brawlhalla());
+                    int converted = 0;
+                    bool all = Until(delegate { converted = engine.Snapshot.Count(p => p.Converted && p.Mode == PadMode.Ps4); return converted >= 8; }, 10000);
+                    Check("Brawlhalla profile converts all eight to PS4", all, converted.ToString());
+
+                    // What SDL makes of the converted pads (virtual ones the engine itself skips).
+                    HashSet<uint> wanted = new HashSet<uint>(Engine.UniquePs4Ids.Take(8));
+                    Dictionary<uint, int> types = null;
+                    string seen = "";
+                    bool sdlOk = Until(delegate
+                    {
+                        types = new Dictionary<uint, int>();
+                        seen = "";
+                        foreach (uint id in Sdl.Gamepads())
+                        {
+                            uint vp = ((uint)Sdl.SDL_GetGamepadVendorForID(id) << 16) | Sdl.SDL_GetGamepadProductForID(id);
+                            int type = Sdl.SDL_GetRealGamepadTypeForID(id);
+                            seen += vp.ToString("X8") + ":" + type + " ";
+                            if (wanted.Contains(vp)) types[vp] = types.ContainsKey(vp) ? -1 : type; // -1: id used twice
+                        }
+                        return types.Count == 8 && types.Values.All(t => t == 5);
+                    }, 10000);
+                    Check("SDL sees the eight converted pads as PS4 gamepads, each with its own id", sdlOk, seen.Trim());
+
+                    int hold;
+                    if (int.TryParse(Environment.GetEnvironmentVariable("PADSWITCH_TEST_HOLD_MS") ?? "", out hold) && hold > 0)
+                    {
+                        Log.AppendLine("Holding the pads for " + hold + " ms");
+                        DateTime end = DateTime.UtcNow.AddMilliseconds(hold);
+                        while (DateTime.UtcNow < end) { foreach (VirtualPad v in made) v.Submit(new PadState()); Thread.Sleep(200); }
+                    }
+                    engine.Dispose();
+                    engine = null;
+                    foreach (VirtualPad v in made) v.Dispose();
+                }
+            }
+            catch (Exception e) { Check("Unexpected error", false, e.ToString()); }
+            finally { if (engine != null) engine.Dispose(); }
+            return Finish(output);
+        }
+
         // Six Xbox pads (more than XInput's four) each hold both triggers at their own levels;
         // the engine must see both triggers apart on every one of them.
         public static int TriggerTest(string output)

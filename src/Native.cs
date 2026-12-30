@@ -286,17 +286,19 @@ namespace PadSwitch
         }
 
         // product 0 = the usual id; tests pass their own so the engine can tell their pad apart.
-        public VirtualPad Plug(PadMode mode, ushort product = 0)
+        // vendor 0 = the usual one (Sony for PS4, Microsoft for Xbox).
+        public VirtualPad Plug(PadMode mode, ushort product = 0, ushort vendor = 0)
         {
             if (TestMissing) throw new InvalidOperationException(L.T("تعذر الاتصال بـ ViGEmBus. تأكد من أنه مثبت ويعمل.", "Could not connect to ViGEmBus. Make sure it is installed and running."));
             bool ds4 = mode == PadMode.Ps4;
             if (product == 0) product = (ushort)(ds4 ? 0x05C4 : 0x028E);
+            if (vendor == 0) vendor = (ushort)(ds4 ? 0x054C : 0x045E);
             int error = 0;
             for (uint serial = 1; serial <= 64; serial++)
             {
                 byte[] p = Packet(16, serial);
                 BitConverter.GetBytes(ds4 ? 2 : 0).CopyTo(p, 8);
-                BitConverter.GetBytes((ushort)(ds4 ? 0x054C : 0x045E)).CopyTo(p, 12);
+                BitConverter.GetBytes(vendor).CopyTo(p, 12);
                 BitConverter.GetBytes(product).CopyTo(p, 14);
                 error = Io(Code(0x801, W), p, false);
                 if (error != 0) continue; // serial in use
@@ -306,7 +308,7 @@ namespace PadSwitch
                     Unplug(serial);
                     throw new Win32Exception(error);
                 }
-                return new VirtualPad(this, serial, mode, product);
+                return new VirtualPad(this, serial, mode, vendor, product);
             }
             throw new Win32Exception(error);
         }
@@ -373,14 +375,15 @@ namespace PadSwitch
             uint i;
             return Mode == PadMode.Xbox && !closed && bus.UserIndex(Serial, out i) == 0 && i < 4 ? (int)i : -1;
         }
-        public readonly ushort Product;
+        public readonly ushort Vendor, Product;
         private readonly System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
 
-        internal VirtualPad(VigemBus bus, uint serial, PadMode mode, ushort product)
+        internal VirtualPad(VigemBus bus, uint serial, PadMode mode, ushort vendor, ushort product)
         {
             this.bus = bus;
             Serial = serial;
             Mode = mode;
+            Vendor = vendor;
             Product = product;
             rumbleThread = new Thread(RumbleLoop);
             rumbleThread.IsBackground = true;

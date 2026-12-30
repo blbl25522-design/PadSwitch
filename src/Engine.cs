@@ -466,7 +466,7 @@ namespace PadSwitch
         private int busSkip;
 
         // Several ViGEmBus copies can be installed; when the one in use fails, try the others.
-        private VirtualPad PlugOnAnyBus(PadMode mode, ushort product)
+        private VirtualPad PlugOnAnyBus(PadMode mode, ushort product, ushort vendor)
         {
             int copies = Math.Max(1, DriverCheck.CountBuses());
             Exception last = null;
@@ -475,7 +475,7 @@ namespace PadSwitch
                 try
                 {
                     if (bus == null) bus = new VigemBus(busSkip);
-                    return bus.Plug(mode, product);
+                    return bus.Plug(mode, product, vendor);
                 }
                 catch (Exception e)
                 {
@@ -880,7 +880,8 @@ namespace PadSwitch
             {
                 try
                 {
-                    p.Virtual = PlugOnAnyBus(mode, uniqueIds && mode == PadMode.Ps4 ? FreeProduct() : (ushort)0);
+                    uint id = uniqueIds && mode == PadMode.Ps4 ? FreeProduct() : 0;
+                    p.Virtual = PlugOnAnyBus(mode, (ushort)id, (ushort)(id >> 16));
                     p.Sent = false;
                     p.ExUsed = p.MotionFailed = false;
                     p.PluggedAt = Clock.Now;
@@ -907,14 +908,26 @@ namespace PadSwitch
             UpdateHidden();
         }
 
-        // Brawlhalla's engine mixes up pads that share a product id, so each gets its own: 05C4, 05C5, ...
-        private ushort FreeProduct()
+        // Brawlhalla's engine mixes up pads that share a product id, so each gets its own.
+        // SDL (and so most games) treats a pad as a PS4 controller only for ids on its list,
+        // so these are all DualShock 4 ids from SDL's controller_list.h: Sony's own first, then
+        // Razer's licensed DS4 pads (wired ones; 1009/100A would be read as Bluetooth). 0BA0 (the
+        // Sony dongle) is left out: SDL drops it after a few idle seconds. 09CC comes last because
+        // the engine tests plug their stand-in pads as 09CC. Beyond the list: 05C6, 05C7, ...
+        // (still unique, but SDL sees those as a plain joystick).
+        public static readonly uint[] UniquePs4Ids =
         {
-            HashSet<ushort> used = new HashSet<ushort>(pads.Values.Where(x => x.Virtual != null).Select(x => x.Virtual.Product)
-                .Concat(orphans.Values.Select(o => o.Pad.Product)));
-            ushort id = 0x05C4;
-            while (used.Contains(id)) id++;
-            return id;
+            0x054C05C4, 0x054C05C5, 0x15321000, 0x15321004, 0x15321007, 0x15321008, 0x15321100, 0x15320401, 0x054C09CC
+        };
+
+        private uint FreeProduct()
+        {
+            HashSet<uint> used = new HashSet<uint>(pads.Values.Where(x => x.Virtual != null).Select(x => x.Virtual)
+                .Concat(orphans.Values.Select(o => o.Pad)).Select(v => ((uint)v.Vendor << 16) | v.Product));
+            foreach (uint id in UniquePs4Ids) if (!used.Contains(id)) return id;
+            uint next = 0x054C05C6;
+            while (used.Contains(next)) next++;
+            return next;
         }
 
         private static void Release(Pad p)
