@@ -10,7 +10,7 @@ using System.Threading;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("PadSwitch")]
-[assembly: AssemblyVersion("1.5.0.0")]
+[assembly: AssemblyVersion("1.6.0.0")]
 
 namespace PadSwitch
 {
@@ -805,6 +805,10 @@ namespace PadSwitch
         {
             if (command == null) return;
             if (command == "show") { ShowFromTray(); return; }
+            // player order from another app: players press A in turn, "order-stop" ends it early
+            if (command == "order") { StartPicking(); lastRemoteStatus = null; WriteRemoteStatus(); return; }
+            if (command == "order-stop") { FinishPicking(); lastRemoteStatus = null; WriteRemoteStatus(); return; }
+            if (command.StartsWith("companion ")) { engine.AddCompanion(command.Substring(10).Trim()); return; }
             if (command == "pause" || command == "resume")
             {
                 bool on = command == "pause";
@@ -865,6 +869,10 @@ namespace PadSwitch
             StringBuilder text = new StringBuilder();
             text.Append("exe=" + Application.ExecutablePath + "\nprofile=" + (engine.Profile ?? "") + "\npaused=" + (engine.Paused ? "1" : "0") + "\n");
             text.Append("hide=" + (hideOn && HidHide.Installed ? "1" : "0") + "\nhidhide=" + (HidHide.Installed ? "1" : "0") + "\nstartup=" + (Startup.IsEnabled() ? "1" : "0") + "\n");
+            // player order in progress: players picked so far / pads connected
+            if (picking != null) text.Append("picking=" + picking.Count + "/" + engine.Snapshot.Count + "\n");
+            foreach (string c in engine.Companions) text.Append("companion=" + c + "\n");
+            if (engine.Muted) text.Append("muted=1\n");
             // pad=key, type, can convert, rumble, light, has light, battery, name (tabs between)
             foreach (PadInfo p in engine.Snapshot)
                 text.Append("pad=" + string.Join("\t", new[] { RemoteKey(p), p.Mode.ToString(), p.CanConvert ? "1" : "0", p.Options.Rumble.ToString(), p.Options.Light.ToString(),
@@ -1247,6 +1255,7 @@ namespace PadSwitch
 
         private void RefreshPads()
         {
+            if (sample == null) engine.Muted = Remote.MuteWanted();
             List<PadInfo> pads = sample ?? engine.Snapshot;
             foreach (uint id in cards.Keys.Where(k => pads.All(p => p.Id != k)).ToList())
             {
@@ -2071,12 +2080,27 @@ namespace PadSwitch
         public static readonly string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PadSwitch");
         public static readonly string CommandFile = Path.Combine(Dir, "command.txt");
         public static readonly string StatusFile = Path.Combine(Dir, "status.txt");
+        public static readonly string MuteFile = Path.Combine(Dir, "mute.txt");
+
+        // Console Mode touches mute.txt about twice a second while its menu is over a game; a file
+        // older than that (Console Mode closed or crashed) no longer mutes anything.
+        public static bool MuteWanted()
+        {
+            try
+            {
+                DateTime at = File.GetLastWriteTimeUtc(MuteFile);
+                double age = (DateTime.UtcNow - at).TotalMilliseconds;
+                return at.Year > 2000 && age >= -2000 && age < 1500;
+            }
+            catch (Exception) { return false; }
+        }
 
         public static string Parse(string[] args)
         {
-            if (args.Length == 1 && (args[0] == "--pause" || args[0] == "--resume" || args[0] == "--show")) return args[0].Substring(2);
+            if (args.Length == 1 && (args[0] == "--pause" || args[0] == "--resume" || args[0] == "--show" || args[0] == "--order" || args[0] == "--order-stop")) return args[0].Substring(2);
             if (args.Length == 2 && args[0] == "--profile" && args[1].Trim().Length > 0) return "profile " + args[1].Trim();
             if (args.Length == 2 && (args[0] == "--hide" || args[0] == "--startup") && (args[1] == "on" || args[1] == "off")) return args[0].Substring(2) + " " + args[1];
+            if (args.Length == 2 && args[0] == "--companion" && File.Exists(args[1])) return "companion " + Path.GetFullPath(args[1]);
             int n;
             if (args.Length == 3 && args[0] == "--mode" && (args[1] == "Original" || args[1] == "Xbox" || args[1] == "Ps4") && args[2].Length > 0) return "mode " + args[1] + " " + args[2];
             if (args.Length == 3 && (args[0] == "--rumble" || args[0] == "--light") && int.TryParse(args[1], out n) && args[2].Length > 0) return args[0].Substring(2) + " " + n + " " + args[2];

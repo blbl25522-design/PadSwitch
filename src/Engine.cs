@@ -145,6 +145,12 @@ namespace PadSwitch
         private readonly object gate = new object();
         private HashSet<string> applied = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private bool appAdded, cloakTurnedOn;
+        // Other programs that read the real pads next to PadSwitch (Console Mode: its menu over a game)
+        private readonly HashSet<string> companions = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private HashSet<string> companionsAdded = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private HashSet<string> companionsLive = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        public void AddCompanion(string exe) { lock (gate) companions.Add(exe); }
+        public string[] LiveCompanions { get { lock (gate) return companionsLive.ToArray(); } }
 
         public const string DownloadPage = "https://github.com/nefarius/HidHide/releases/latest";
         public static bool TestMissing; // tests: act as if HidHide were not installed
@@ -212,7 +218,7 @@ namespace PadSwitch
 
         private void Save()
         {
-            if (applied.Count == 0 && !appAdded && !cloakTurnedOn)
+            if (applied.Count == 0 && !appAdded && !cloakTurnedOn && companionsAdded.Count == 0)
             {
                 if (File.Exists(Journal)) File.Delete(Journal);
                 RemoveSafetyNet();
@@ -221,6 +227,7 @@ namespace PadSwitch
             List<string> lines = new List<string>();
             if (appAdded) lines.Add("app=" + System.Windows.Forms.Application.ExecutablePath);
             if (cloakTurnedOn) lines.Add("cloak");
+            foreach (string c in companionsAdded) lines.Add("comp=" + c);
             foreach (string d in applied) lines.Add("dev=" + d);
             Directory.CreateDirectory(Path.GetDirectoryName(Journal));
             File.WriteAllLines(Journal, lines.ToArray(), Encoding.UTF8);
@@ -244,6 +251,7 @@ namespace PadSwitch
                 StringBuilder args = new StringBuilder();
                 foreach (string d in applied) args.Append(" --dev-unhide \"" + d + "\"");
                 if (appAdded) args.Append(" --app-unreg \"" + System.Windows.Forms.Application.ExecutablePath + "\"");
+                foreach (string c in companionsAdded) args.Append(" --app-unreg \"" + c + "\"");
                 if (args.Length > 0) s.AppendLine("\"" + Cli + "\"" + args);
                 if (cloakTurnedOn)
                     s.AppendLine("\"" + Cli + "\" --dev-list | find \"--dev-hide\" >nul || \"" + Cli + "\" --cloak-off");
@@ -322,6 +330,7 @@ namespace PadSwitch
                 {
                     if (line.StartsWith("app=")) { appAdded = true; app = line.Substring(4); }
                     else if (line == "cloak") cloakTurnedOn = true;
+                    else if (line.StartsWith("comp=")) companionsAdded.Add(line.Substring(5));
                     else if (line.StartsWith("dev=")) applied.Add(line.Substring(4));
                 }
                 Restore(app);
@@ -343,22 +352,28 @@ namespace PadSwitch
                 // Go by what HidHide really hides, not by our own record: if an earlier call failed,
                 // the pad is in the record but not hidden, and must be asked for again.
                 List<string> add = wanted.Where(d => !hidden.Contains(d)).ToList();
-                bool addApp = !Parse(state, "--app-reg").Contains(exe);
+                HashSet<string> registered = Parse(state, "--app-reg");
+                bool addApp = !registered.Contains(exe);
+                List<string> addCompanions = companions.Where(c => !registered.Contains(c)).ToList();
+                companionsLive = new HashSet<string>(companions.Where(c => registered.Contains(c)), StringComparer.OrdinalIgnoreCase);
                 bool cloakOff = state.Contains("--cloak-off");
-                if (remove.Count == 0 && add.Count == 0 && !addApp && !cloakOff) return;
+                if (remove.Count == 0 && add.Count == 0 && !addApp && addCompanions.Count == 0 && !cloakOff) return;
 
                 // Record first, so a crash in the middle can still be undone.
                 appAdded |= addApp;
                 cloakTurnedOn |= cloakOff;
                 foreach (string d in add) applied.Add(d);
+                foreach (string c in addCompanions) companionsAdded.Add(c);
                 Save();
 
                 StringBuilder args = new StringBuilder();
                 if (addApp) args.Append("--app-reg \"" + exe + "\" ");
+                foreach (string c in addCompanions) args.Append("--app-reg \"" + c + "\" ");
                 foreach (string d in remove) args.Append("--dev-unhide \"" + d + "\" ");
                 foreach (string d in add) args.Append("--dev-hide \"" + d + "\" ");
                 if (cloakOff) args.Append("--cloak-on");
                 Run(args.ToString());
+                foreach (string c in addCompanions) companionsLive.Add(c);
                 foreach (string d in remove) applied.Remove(d);
                 Save();
             }
@@ -366,16 +381,19 @@ namespace PadSwitch
 
         private void Restore(string app)
         {
-            if (applied.Count == 0 && !appAdded && !cloakTurnedOn) return;
+            companionsLive.Clear();
+            if (applied.Count == 0 && !appAdded && !cloakTurnedOn && companionsAdded.Count == 0) return;
             HashSet<string> others = Parse(Run("--dev-list"), "--dev-hide");
             others.ExceptWith(applied);
             StringBuilder args = new StringBuilder();
             foreach (string d in applied) args.Append("--dev-unhide \"" + d + "\" ");
             if (appAdded) args.Append("--app-unreg \"" + (app ?? System.Windows.Forms.Application.ExecutablePath) + "\" ");
+            foreach (string c in companionsAdded) args.Append("--app-unreg \"" + c + "\" ");
             // Leave hiding on if something else has started to rely on it.
             if (cloakTurnedOn && others.Count == 0) args.Append("--cloak-off");
             if (args.Length > 0) Run(args.ToString());
             applied.Clear();
+            companionsAdded.Clear();
             appAdded = cloakTurnedOn = false;
             Save();
         }
@@ -497,6 +515,14 @@ namespace PadSwitch
         // Paused: no virtual pads and nothing hidden; the chosen types wait until resumed.
         private volatile bool paused;
         public bool Paused { get { return paused; } }
+
+        // Another program lets PadSwitch know it reads the real pads too; they are shown to it while PadSwitch hides them.
+        public void AddCompanion(string exe) { hidHide.AddCompanion(exe); hideSignal.Set(); }
+        public string[] Companions { get { return hidHide.LiveCompanions; } }
+
+        // Console Mode's menu is open over a game: the virtual pads stay at rest, so the game behind does not move.
+        private volatile bool muted;
+        public bool Muted { get { return muted; } set { muted = value; } }
 
         public void SetPaused(bool on)
         {
@@ -1151,12 +1177,13 @@ namespace PadSwitch
             PadState s = ReadPad(p);
             if (p.Calibration != null) s = p.Calibration.Apply(s);
             if (p.Remap != null) s = p.Remap.Apply(s);
+            if (muted) s = new PadState();
             // Motion goes only to a virtual PS4 pad, and only while the option is on. Once a pad has
             // had motion it keeps the long report, with the sensors at rest, so nothing stays stuck.
             bool ps4 = p.Virtual.Mode == PadMode.Ps4;
             bool motion = ps4 && p.HasMotion && p.Options.Motion && !p.MotionFailed;
             bool ex = motion || (ps4 && p.ExUsed && !p.MotionFailed);
-            Motion m = motion ? Sdl.ReadMotion(p.Handle) : Motion.Still;
+            Motion m = motion && !muted ? Sdl.ReadMotion(p.Handle) : Motion.Still;
             bool moved = ex && !m.Same(p.LastMotion) && now - p.MotionAt >= 4;
             if (!p.Sent || !s.Same(p.Last) || moved)
             {
